@@ -49,8 +49,8 @@ env -u DBUS_SESSION_BUS_ADDRESS agy acp --gemini-dir <dir> --login # Linux over 
   SIGKILL after 3 s to whatever is left, even when agy itself exited first and a command of its own ignored SIGTERM.
   Every group being ended stays owned until it is gone, an agy that exited by itself included: the turn it ended, and a
   session ending (`session_shutdown`), wait for that; Pi's own exit kills every such group at once.
-- Each Pi turn is one `session/prompt`. agy's text and thinking stream into Pi; each agy step shows as a line
-  `› <kind>: <title>` (and `› failed: ...`): display only, nothing runs twice and no tool call reaches Pi.
+- Each Pi turn is one `session/prompt`. agy's text and thinking stream into Pi; each agy step shows as
+  a tool card ([below](#agys-steps)): display only, nothing runs twice and no tool call reaches Pi.
 - The agy session ID is the assistant message's `responseId` (`agy-acp:<id>`), saved in Pi's session file, once the
   turn's prompt has reached agy; a turn that fails before that names it `agy-acp-pending:<id>`, so the next turn
   resumes that session and still sends everything agy has not received (the failed turn's messages included). A later
@@ -84,6 +84,40 @@ env -u DBUS_SESSION_BUS_ADDRESS agy acp --gemini-dir <dir> --login # Linux over 
 - Permission requests agy still makes (the lane guard's `ask` and agy's own prompts): in a delegated lane the first
   allow option, as `--kind agy` lanes run with `--dangerously-skip-permissions` (the guards below judged first);
   outside a lane the user picks in Pi; with no UI (print or RPC mode), the first reject option.
+
+## agy's steps
+
+agy runs its own tools, so Pi gets no tool call: each step is one text block of the assistant message, where agy began
+it (#704, `pi-packages/pi-agy-acp/steps.ts`), its result added there when the step ends, whatever came meanwhile:
+
+````text
+› execute: ls /nonexistent-x
+```text
+ls: /nonexistent-x: No such file or directory
+```
+› failed (exit code 1): execute: ls /nonexistent-x
+````
+
+pi-render draws such a block as its tool rows (`⏺ Bash(ls /nonexistent-x)`, output or diff, failure in red) through Pi's
+display-only Markdown transformer (`pi-packages/pi-render/src/agy-steps.ts`; the two files change together). The
+message, the session file and a handoff to another model keep the text, so a resumed session draws the same cards, and
+print mode, an HTML export or a Pi without pi-render shows the text. `lane read` reads the pane, so it sees the cards.
+
+What agy sends (1.6.1, recorded 2027-01-01) and what is kept:
+
+| ACP field | Shown |
+|---|---|
+| `kind`, `title` | the first line; for `read`, `edit` and `delete` the path (`rawInput.Path`, else `locations`), relative inside the working directory |
+| `content` text, else `rawOutput` | the output without agy's `Command exited with code ...` frame, 20 lines of at most 300 characters (a failed step's last 20); a read only its line count |
+| `content` diff (`oldText`, `newText`) | Pi's own line diff, at most 60 lines; files over 512 K characters together are not compared |
+| `status` `failed`, or `rawOutput.exit_code` not 0 | the failed line: agy reports a command that ran and failed as `completed` |
+
+Limits: a card cannot expand (Pi gives a transformer neither the expand toggle nor a redraw, so `ctrl+o` does nothing on
+it and its code has no syntax colours); a card hides output beyond 4 lines, and the session file what is cut above. An
+answer block that is exactly one step in this form is drawn as a card even if the model wrote it as prose.
+
+Rejected: a tool call in the stream (Pi's agent loop runs every one it gets); custom entries or messages with a renderer
+(Pi puts them before the whole streaming message, or after the turn, so never between agy's texts).
 
 ## What agy gets of Pi's system prompt
 
@@ -170,5 +204,5 @@ points stay open and are watched in real use:
 ## Tests
 
 `pi-packages/pi-agy-acp/test/test_pi_agy_acp.mjs` (`node --test`, hermetic: a fake ACP server,
-`test/fake-agy.mjs`; never the real agy, never a login) and `tools/loomux/internal/lane/agyacp_test.go` (billing, the
+`test/fake-agy.mjs`; never the real agy, never a login), `pi-packages/pi-render/test/test_pi_render.mjs` (the cards) and `tools/loomux/internal/lane/agyacp_test.go` (billing, the
 login check, quota detection, source and sharing).

@@ -119,7 +119,7 @@ try{
  assert(lines[1].includes(`${fg('syntaxKeyword')}fn`),`no Shiki colour in ${JSON.stringify(lines[1])}`);
 
  // The prompt and the footer with Pi's real CustomEditor and pi-tui width helpers.
- const {visibleWidth,CURSOR_MARKER}=await import(pathToFileURL(createRequire(path.join(resolvePiSdk(),'package.json')).resolve('@earendil-works/pi-tui')));
+ const {visibleWidth,CURSOR_MARKER,Markdown}=await import(pathToFileURL(createRequire(path.join(resolvePiSdk(),'package.json')).resolve('@earendil-works/pi-tui')));
  const ui=[];
  const ctx={mode:'tui',hasUI:true,cwd,model:{provider:'local-provider',id:'google/gemini-4-neon',reasoning:true,contextWindow:1048576},modelRegistry:{isUsingOAuth:()=>false},
   sessionManager:{getCwd:()=>cwd,getEntries:()=>[{type:'message',message:{role:'assistant',usage:{input:1200,output:4800,cacheRead:92000,cacheWrite:0,cost:{total:0.14}}}}],getSessionId:()=>'s',getLeafId:()=>'l',getSessionName:()=>undefined},
@@ -130,6 +130,16 @@ try{
  const handler=event=>extension.handlers.get(event)[0];
  assert.equal(await handler('session_start')({type:'session_start',reason:'startup'},ctx),undefined);
  assert.equal(ui.length,2,'session_start sets the editor and the footer');
+ // A step agy ran (pi-agy-acp's text) through Pi's real Markdown: the card's rows, each on a line of its own, nothing wider than the pane.
+ const {transformer,messageTypes}=extension.markdownTransformer;
+ assert(messageTypes.has('assistant')&&!messageTypes.has('changelog'),'the cards are drawn in the answer, not in Pi notices');
+ const same=text=>text;
+ const markdownTheme=Object.fromEntries(['heading','link','linkUrl','code','codeBlock','codeBlockBorder','quote','quoteBorder','hr','listBullet','bold','italic','strikethrough','underline'].map(key=>[key,same]));
+ const draw=(text,width)=>new Markdown(text,1,0,markdownTheme,undefined,{transform:(markdown,availableWidth)=>transformer(markdown,{messageType:'assistant',isStreaming:false,availableWidth})}).render(width);
+ const step='› edit: a.txt\n```diff\n 1 alpha\n-2 be`ta\n+2 delta\n```\n';
+ assert.deepEqual(draw(step,60).map(line=>line.replace(/\x1b\[[0-9;]*m/g,'').replace(/\u00a0/g,' ').trimEnd()),
+  [' ⏺ Update(a.txt)','   ⎿  Updated a.txt with 1 addition and 1 removal','      1   alpha','      2 - be`ta','      2 + delta','']);
+ for(const width of [12,24,60])for(const line of draw(step,width))assert(visibleWidth(line)<=width,`a card row is wider than ${width}`);
  let renders=0;
  const fakeTui={terminal:{rows:20,columns:80},requestRender:()=>{renders++}};
  const editorTheme={borderColor:t=>t,selectList:{selectedPrefix:t=>t,selectedText:t=>t,description:t=>t,scrollInfo:t=>t,noMatch:t=>t}};

@@ -1,8 +1,8 @@
 /**
  * The `agy-acp` provider's turns (#648). Pi stays the front end; Antigravity runs the agent loop. Each Pi turn becomes
  * one `session/prompt` of an agy ACP session: agy runs its own tools (under the private dir's PreToolUse guards and
- * the permission answers below) and keeps its own history; Pi receives the turn's text, thinking and a one-line note
- * per agy step (display only: nothing runs twice, and no tool call ever reaches Pi). The agy session ID rides on the
+ * the permission answers below) and keeps its own history; Pi receives the turn's text, thinking and a text block
+ * per agy step (steps.ts; display only: nothing runs twice, and no tool call ever reaches Pi). The agy session ID rides on the
  * assistant message's `responseId` (`agy-acp:<id>`), so a later turn, a restarted Pi or a resumed Pi session goes on
  * with `session/resume` in a new `agy acp` process; without one (the first turn, or a conversation begun on another
  * model) a new session starts with the prompt sections agy can use appended (PROMPT_SECTIONS, never Pi's own:
@@ -11,6 +11,7 @@
  * cancelled the same way.
  */
 import { AcpClient, AcpError, AUTH_REQUIRED, METHOD_NOT_FOUND, NOT_FOUND } from "./acp.ts";
+import { type DiffText, stepLabel, stepResult } from "./steps.ts";
 
 export const PROVIDER = "agy-acp";
 export const API = "agy-acp";
@@ -63,6 +64,8 @@ export interface ProviderDeps {
 	permission: (request: PermissionRequest) => Promise<PermissionOutcome>;
 	/** The private dir, prepared (throws when it cannot be). */
 	prepare: () => string;
+	/** The diff of a file agy changed, in Pi's display form. */
+	diff: DiffText;
 	/** How long a cancelled turn may take (CANCEL_GRACE_MS; a test's own). */
 	cancelGraceMs?: number;
 	/** How long the process group has between SIGTERM and SIGKILL (KILL_GRACE_MS; a test's own). */
@@ -192,12 +195,6 @@ export function promptOf(messages: readonly any[], index: number, fresh: boolean
 	if (fresh && last < 0) firstUser = Math.max(0, rest.length - 1);
 	const before = handoff(rest.slice(0, firstUser), !fresh);
 	return [...(before ? [{ type: "text", text: before }] : []), ...rest.slice(firstUser).flatMap(blocksOf)];
-}
-
-/** One agy step as a display line. */
-function stepLine(update: any): string {
-	const title = String(update.title ?? update.toolCallId ?? "step").replace(/\s+/g, " ").trim().slice(0, 200);
-	return `${update.kind ? `${update.kind}: ` : ""}${title}`;
 }
 
 /** The ACP stop reason as Pi's. */
@@ -506,14 +503,50 @@ export class AgyAcpProvider {
 			else block.thinking += delta;
 			stream.push({ type: `${type}_delta`, contentIndex: current.index, delta, partial: output });
 		};
-		const line = (text: string) => {
+		/** Ends the line agy's text is on, when it is on one. */
+		const endLine = () => {
 			const block = current?.type === "text" ? output.content[current.index] : undefined;
-			const lead = block && block.text && !block.text.endsWith("\n") ? "\n" : "";
-			emit("text", `${lead}› ${text}\n`);
+			if (block?.text && !block.text.endsWith("\n")) emit("text", "\n");
+		};
+		const line = (text: string) => {
+			endLine();
+			emit("text", `› ${text}\n`);
 		};
 		if (opened.note) line(opened.note);
 
-		const steps = new Map<string, string>();
+		// Each agy step is a text block of its own (steps.ts), where agy began it; its result is added there when it ends,
+		// whatever came meanwhile.
+		interface Step { index: number; label: string; ended: boolean }
+		const steps = new Map<string, Step>();
+		const addTo = (shown: Step, delta: string) => {
+			output.content[shown.index].text += delta;
+			stream.push({ type: "text_delta", contentIndex: shown.index, delta, partial: output });
+		};
+		const endStep = (shown: Step) => {
+			if (shown.ended) return;
+			shown.ended = true;
+			stream.push({ type: "text_end", contentIndex: shown.index, content: output.content[shown.index].text, partial: output });
+		};
+		const step = (update: any) => {
+			const id = String(update.toolCallId ?? `step-${steps.size}`);
+			let shown = steps.get(id);
+			if (!shown) {
+				// An update of a step agy never announced counts only once it says how the step ended.
+				if (update.sessionUpdate === "tool_call_update" && update.status !== "completed" && update.status !== "failed") return;
+				endLine();
+				close();
+				output.content.push({ type: "text", text: "" });
+				shown = { index: output.content.length - 1, label: stepLabel(update, this.deps.cwd()), ended: false };
+				steps.set(id, shown);
+				stream.push({ type: "text_start", contentIndex: shown.index, partial: output });
+				addTo(shown, `› ${shown.label}\n`);
+			}
+			if (shown.ended) return;
+			const result = stepResult(shown.label, update, this.deps.diff);
+			if (result === undefined) return;
+			addTo(shown, result);
+			endStep(shown);
+		};
 		let lastText = ""; // agy's message text since its last step or thought
 		this.updateHandlers.set(sessionId, (update) => {
 			const chunk = update?.content;
@@ -528,15 +561,12 @@ export class AgyAcpProvider {
 					lastText = "";
 					if (chunk?.type === "text") emit("thinking", String(chunk.text ?? ""));
 					break;
-				case "tool_call": {
+				case "tool_call":
 					lastText = "";
-					const shown = stepLine(update);
-					if (update.toolCallId) steps.set(update.toolCallId, shown);
-					line(shown);
+					step(update);
 					break;
-				}
 				case "tool_call_update":
-					if (update.status === "failed") line(`failed: ${steps.get(update.toolCallId) ?? stepLine(update)}`);
+					step(update);
 					break;
 			}
 		});
@@ -588,6 +618,7 @@ export class AgyAcpProvider {
 		const failed = mapped.stop === "stop" || mapped.stop === "length" ? agyError(lastText) : undefined;
 		if (mapped.note && mapped.stop !== "error") line(mapped.note);
 		close();
+		for (const shown of steps.values()) endStep(shown);
 		output.usage = usageOf(result?.usage);
 		if (stalled) {
 			output.stopReason = "error";

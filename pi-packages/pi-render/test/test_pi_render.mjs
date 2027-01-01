@@ -838,6 +838,56 @@ const textResult = (value) => ({ content: [{ type: "text", text: value }] });
   assert.deepEqual(broken.render(40).map(strip).map((line) => line.replace(/ {2,}/, " | ")), ["/home/u/src/loomatic", "↑2.0k ↓5.0k R92k W500 $0.160 | no-model"]);
 }
 
+// ---- agy's steps (#704) --------------------------------------------------------------------------------
+{
+  const { createAgyStepTransformer, parseAgyStep } = await import(`${pkg}/src/agy-steps.ts`);
+  const { agyStep } = createRenderers({ tui, home: "/home/u" });
+  const transform = createAgyStepTransformer({ draw: agyStep, theme: () => theme, cwd: () => "/work" });
+  const run = (text, width = 80, isStreaming = false) => transform(text, { messageType: "assistant", isStreaming, availableWidth: width });
+  // The rows of a card: each one code span, hard breaks between, a blank row last.
+  const card = (text, width, streaming) => {
+    const spans = run(text, width, streaming).split("  \n");
+    assert.equal(spans.pop(), "`\u00a0`");
+    return spans.map((span) => {
+      const [, fence, row] = /^(`+) ?([^]*?) ?\1$/.exec(span);
+      assert.ok(!row.includes(fence), "a row closes its own code span");
+      assert.ok(visibleWidth(row) <= (width ?? 80), `too wide: ${strip(row)}`);
+      allRendered.push(row);
+      return row;
+    });
+  };
+  const plain = (...args) => card(...args).map((row) => strip(row).trimEnd());
+
+  // The texts pi-agy-acp writes (its test holds the same forms).
+  assert.deepEqual(plain("› read: a.txt\n```text\nRead 3 lines\n```"), ["⏺ Read(a.txt)", "  ⎿  Read 3 lines"]);
+  const edit = card("› edit: a.txt\n```diff\n 1 alpha\n-2 beta\n+2 delta\n```");
+  assert.deepEqual(edit.map((row) => strip(row).trimEnd()),
+    ["⏺ Update(a.txt)", "  ⎿  Updated a.txt with 1 addition and 1 removal", "     1   alpha", "     2 - beta", "     2 + delta"]);
+  assert.ok(edit[3].includes("\x1b[48;5;1m") && edit[4].includes("\x1b[48;5;2m"), "diff rows keep their backgrounds");
+  const failed = card("› execute: ls /x\n```text\nls: /x: No such file\n```\n› failed (exit code 1): execute: ls /x");
+  assert.deepEqual(failed.map((row) => strip(row)), ["⏺ Bash(ls /x)", "  ⎿  ls: /x: No such file", "     Command exited with code 1"]);
+  assert.ok(coloured(failed[0], "error", "⏺") && coloured(failed[2], "error", "Command exited"));
+  assert.deepEqual(plain("› fetch: u\n› failed: fetch: u"), ["⏺ Fetch(u)", "  ⎿  Failed"]);
+  assert.deepEqual(plain("› execute: sleep 9", 80, true), ["⏺ Bash(sleep 9)", "  ⎿  Running…"]);
+  assert.deepEqual(plain("› execute: sleep 9"), ["⏺ Bash(sleep 9)", "  ⎿  (No result)"]);
+  assert.ok(coloured(card("› search: x\n```text\nhit\n```")[0], "success", "⏺"));
+  // What the text cut counts with what the card hides; a failed step shows its end.
+  const ten = Array.from({ length: 10 }, (_, index) => `l${index + 1}`).join("\n");
+  assert.deepEqual(plain(`› execute: x\n\`\`\`text\n${ten}\n… +30 lines\n\`\`\``).slice(1), ["  ⎿  l1", "     l2", "     l3", "     l4", "     … +36 lines"]);
+  assert.deepEqual(plain(`› execute: x\n\`\`\`text\n… +30 lines\n${ten}\n\`\`\`\n› failed (exit code 2): execute: x`).slice(1),
+    ["  ⎿  … +36 lines", "     l7", "     l8", "     l9", "     l10", "     Command exited with code 2"]);
+  assert.equal(plain("› edit: a\n```diff\n+1 a\n… +9 lines\n```")[1], "  ⎿  Updated a", "no count from a cut diff");
+  // Backticks in a row, and narrow panes.
+  assert.equal(plain("› execute: echo `date`\n````text\n```\n````")[1], "  ⎿  ```");
+  for (const width of [1, 7, 20]) card(`› execute: ${"long ".repeat(20)}\n\`\`\`text\n${"界".repeat(50)}\n\`\`\``, width);
+  // Only a whole step is a card: prose, notes and the older one-block form stay text.
+  for (const text of ["Done.", "› agy ended the turn: odd", "› execute: ls\nDone.", "see\n› execute: ls", "› execute: a\n› failed: execute: b",
+    "› execute: a\n```text\nx\n```\nand\n```text\ny\n```"]) {
+    assert.equal(parseAgyStep(text), undefined, text);
+    assert.equal(run(text), text);
+  }
+}
+
 // ---- zero model context --------------------------------------------------------------------------------
 {
   // The only events pi-render may handle: notifications that redraw the editor and footer, nothing that sees
@@ -875,13 +925,15 @@ const textResult = (value) => ({ content: [{ type: "text", text: value }] });
   }
   const manifest = JSON.parse(readFileSync(path.join(pkg, "package.json"), "utf8"));
   assert.deepEqual(manifest.pi, { extensions: ["./index.ts"] }, "no skills, prompts or themes");
-  // Loading the extension touches only registerToolRenderer and `on` for the UI events.
+  // Loading the extension touches only registerToolRenderer, the display-only Markdown transformer and `on` for the UI events.
   const touched = [];
   const resolvers = [];
+  const transformers = [];
   const handlers = new Map();
   const fakePi = new Proxy({}, { get(_target, key) {
     touched.push(String(key));
     if (key === "registerToolRenderer") return (resolver) => resolvers.push(resolver);
+    if (key === "registerMarkdownTransformer") return (transformer) => transformers.push(transformer);
     if (key === "on") return (event, handler) => handlers.set(event, handler);
     if (key === "getThinkingLevel") return () => "high";
     return undefined;
@@ -889,7 +941,7 @@ const textResult = (value) => ({ content: [{ type: "text", text: value }] });
   const { default: extension, UI_EVENTS: declared } = await import(`${pkg}/index.ts`);
   extension(fakePi);
   assert.deepEqual(declared, UI_EVENTS);
-  assert.deepEqual(touched, ["registerToolRenderer", "on", "on", "on", "on"]);
+  assert.deepEqual(touched, ["registerToolRenderer", "registerMarkdownTransformer", "on", "on", "on", "on"]);
   assert.deepEqual([...handlers.keys()], UI_EVENTS);
   assert.equal(resolvers.length, 1);
   // Every handler is a notification: it returns nothing, so it can change no prompt, context or result.
@@ -937,6 +989,14 @@ const textResult = (value) => ({ content: [{ type: "text", text: value }] });
   handlers.get("agent_start")({}, fakeCtx());
   assert.equal(handlers.get("session_shutdown")({ reason: "quit" }, fakeCtx()), undefined);
   assert.ok(!footerText()[0].includes("esc to interrupt"), "shutdown clears the working state");
+  // agy's steps become cards once the session's theme is known, in the answer's text only.
+  assert.equal(transformers.length, 1);
+  const stepText = "› execute: ls\n```text\nout\n```";
+  const surface = { messageType: "assistant", isStreaming: false, availableWidth: 40 };
+  assert.equal(transformers[0](stepText, surface), stepText, "no theme after shutdown: the text itself");
+  handlers.get("session_start")({ reason: "startup" }, fakeCtx());
+  assert.ok(strip(transformers[0](stepText, surface)).startsWith("`⏺ Bash(ls)`"));
+  for (const messageType of ["user", "assistant-thinking", "custom"]) assert.equal(transformers[0](stepText, { ...surface, messageType }), stepText);
   const bash = resolvers[0]("bash", () => undefined);
   assert.equal(bash.renderShell, "self");
   assert.ok(!("execute" in bash) && !("description" in bash) && !("promptSnippet" in bash));
