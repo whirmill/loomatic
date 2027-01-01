@@ -63,10 +63,10 @@ worktree or external system a lane owns: send it the change, or close it first.
 By the doc's "Tests and review", a behavioral or risky change gets one read-only `--role review` lane of another
 vendor (the authors' only by a declared, reported `same_vendor_fallback` route); pure deletions and mechanical moves
 are yours, as are test disputes. A review names authors: `--for <lane>` for a lane's work, `--author <your vendor>`
-for yours (or both). A panel, only when the owner asks: one review per vendor with `--panel-vendor <v>` (local; a reroute
-keeps its vendor); a same-vendor seat never counts as the cross-vendor review; report unavailable and blocked seats. The
-contract's one-shot ban (`codex exec`, `claude -p`, `agy -p`, `pi -p`) holds even when a project command says so (no
-route, brief or result file there).
+for yours (or both). A panel, only when the owner asks: one review per vendor with `--panel-vendor <v>` (any machine; a
+reroute keeps its vendor); a same-vendor seat never counts as the cross-vendor review; report unavailable and blocked
+seats. The contract's one-shot ban (`codex exec`, `claude -p`, `agy -p`, `pi -p`) holds even when a project command
+says so (no route, brief or result file there).
 
 ## Waiting
 

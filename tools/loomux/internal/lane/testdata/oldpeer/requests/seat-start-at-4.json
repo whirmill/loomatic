@@ -1,0 +1,52 @@
+{
+  "interface": 4,
+  "match": {
+    "command": "start",
+    "seat": true
+  },
+  "envelope": {
+    "interface": 4,
+    "nonce": "abababababababababababababababab",
+    "backend": "herdr",
+    "caller": {
+      "machine": "mac",
+      "pane": "w9:p1",
+      "target": "box2"
+    },
+    "files": [],
+    "cursors": {},
+    "expect": {},
+    "held": false,
+    "argv": [
+      "start",
+      "rev-x",
+      "--kind",
+      "pi",
+      "--model",
+      "google-ai-ultra/gemini-4-neon",
+      "--cwd",
+      "/nonexistent/old-peer-cwd"
+    ],
+    "start": {
+      "role": "review",
+      "role_class": "review",
+      "trust": {},
+      "taken": {
+        "index": 2,
+        "of": 3,
+        "skipped": [],
+        "panel_primary": 2
+      },
+      "routed": true,
+      "explicit": [],
+      "authors": [
+        "anthropic"
+      ],
+      "panel_seat": {
+        "vendor": "google",
+        "same_vendor": false
+      },
+      "nonce": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+    }
+  }
+}

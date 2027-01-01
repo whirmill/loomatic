@@ -1436,8 +1436,8 @@ func startData(args *StartArgs, mux LaneBackend, pane, tab, workspace, cwd strin
 	if args.RouteTaken.Len() > 0 {
 		data.Set("route", args.RouteTaken)
 	}
-	if args.RoutePlan != nil && args.RoutePlan.Panel != nil {
-		data.Set(panelSeatKey, args.RoutePlan.Panel.Record())
+	if seat := seatOf(&args.RoleArgs); seat != nil {
+		data.Set(panelSeatKey, seat.Record())
 	}
 	if kept := BriefFields(nilObject(args.KeepBrief)); kept.Len() > 0 {
 		data.Update(kept) // its result name is reserved once the start owns its record and runs (Start's defer)
@@ -1669,10 +1669,19 @@ func ForwardStart(args *StartArgs) (int, error) {
 	var origins *jsonvalue.Object
 	var started *Answer // the answer whose records show this start's lane running there
 	var unconfirmed error
-	fallback := "" // a placed start's attempt that created nothing there: why
+	// The caller's refusal table of a placed start (#650), on what its answers show: no answer (unconfirmed) never
+	// moves it; an attempt that touched anything there (touchedThere) keeps every later one of its walk there; a
+	// target that never ran it (NotRun: no SSH session, no `lane`, an older interface) moves it; a terminal refusal
+	// (terminal: true, an envelope or any other refusal of the forwarding itself) never does, whatever created says;
+	// a typed refusal before anything was made (created: false) moves it, a seat's failed login only once the walk
+	// over its vendor's routes there ran out.
+	fallback := "" // the last attempt of a placed start created nothing there, and may move: why
+	touched, terminal := false, false
+	seat := seatOf(&args.RoleArgs)
 	attempts := 0
 	attempt := func(_ *StartArgs) (CheckAnswer, error) {
 		attempts++
+		fallback = ""
 		if attempts > 1 {
 			if reason := StartRefusal("", true); reason != "" {
 				return CheckAnswer{}, Fail("%s", reason)
@@ -1747,11 +1756,15 @@ func ForwardStart(args *StartArgs) (int, error) {
 			holders := leftBehindFor(args.WtBranch, args.Name)
 			route.Set("holders", holders)
 			if len(holders) > 0 {
-				command.Interface = ForwardInterface() // HoldersInterface: a target on 3 refuses it, never ignores them
+				command.Interface = max(command.Interface, HoldersInterface) // a target on 3 refuses it, never ignores them
 			}
 		}
+		if seat != nil { // a target on 4 refuses it before it reads it, never ignores the seat (#650)
+			route.Set(panelSeatKey, seat.Record())
+			command.Interface = max(command.Interface, PanelSeatInterface)
+		}
 		if bundle != nil {
-			command.Interface = ForwardInterface() // BundleInterface: a target on 3 refuses it, never ignores the bundle
+			command.Interface = max(command.Interface, BundleInterface) // a target on 3 refuses it, never ignores the bundle
 			command.File(BundleFile(bundle))
 			route.Set("base_bundle", jsonvalue.NewObject("file", len(command.Files)-1, "commit", bundle.Commit, "ref",
 				bundle.Ref, "origin", bundle.Origin))
@@ -1764,7 +1777,7 @@ func ForwardStart(args *StartArgs) (int, error) {
 		if err != nil {
 			if failure := asLane(err); failure == nil || !failure.NotRun {
 				unconfirmed = err // it may have run there: the pending pointer stays
-			} else if args.Placed {
+			} else if args.Placed && !touched {
 				fallback = errText(err)
 				return CheckAnswer{}, Fail("%s", fallback)
 			}
@@ -1773,12 +1786,23 @@ func ForwardStart(args *StartArgs) (int, error) {
 		if StartedHere(answer, args.Name, nonce) != nil {
 			started = answer
 		}
+		touched = touched || touchedThere(answer, started != nil)
+		if answer.Trailer.Value("terminal") == true || answer.Refused() != "" {
+			terminal = true
+			return CheckAnswer{}, FailCode(max(min(answer.Code, 3), 1), "start on %s refused (exit %d): %s; nothing was "+
+				"created there, and it is never tried on another machine", target.Label, answer.Code,
+				orDefault(LastError(answer), jsonvalue.Str(answer.Trailer.Value("message"))))
+		}
 		// A placed start refused there before anything was made (an additive trailer flag an older target never
-		// sends): the walk stops, and the start runs here from this route on, so an earlier route here is never
-		// passed over for a later one there (#407).
-		if args.Placed && started == nil && answer.Code != 0 && answer.Trailer.Value("created") == false {
+		// sends), while no attempt of its walk touched anything there: the walk stops, and the start moves on from
+		// this route, so an earlier route elsewhere is never passed over for a later one there (#407); a seat's failed
+		// login walks its vendor's routes there first, and moves once they ran out (#650).
+		if args.Placed && !touched && started == nil && answer.Code != 0 && answer.Trailer.Value("created") == false {
 			fallback = fmt.Sprintf("%s: %s", target.Label, orDefault(LastError(answer), fmt.Sprintf("exit %d",
 				answer.Code)))
+			if seat != nil && answer.Trailer.Truthy("login_failed") {
+				return CheckAnswer{}, LoginFailed(fallback)
+			}
 			return CheckAnswer{}, Fail("%s", fallback)
 		}
 		if answer.Trailer.Truthy("login_failed") {
@@ -1810,7 +1834,7 @@ func ForwardStart(args *StartArgs) (int, error) {
 		return CheckAnswer{Login: "", Cwd: args.Cwd}, nil
 	}
 	_, walked := RoutedCheck(args, attempt, nil)
-	if started == nil && unconfirmed == nil && fallback != "" {
+	if started == nil && unconfirmed == nil && fallback != "" && !touched && !terminal {
 		return 0, &placedFallbackError{fallback}
 	}
 	if started == nil {
@@ -1848,6 +1872,24 @@ func ForwardStart(args *StartArgs) (int, error) {
 		fmt.Fprintln(stdout, line)
 	}
 	return 0, nil
+}
+
+// touchedThere is whether a forwarded start's answer shows it touched anything there (#650): its lane runs (started),
+// its retained-checkout intent is kept (retained, or unknown: a worktree it may have half made, #651), its harness
+// came up on a quota error (after its worktree was made), or it failed with no `created: false` and no terminal
+// refusal (an older target says nothing more of what it made).
+func touchedThere(answer *Answer, started bool) bool {
+	if started {
+		return true
+	}
+	if intent, ok := answer.Trailer.Value("checkout_intent").(*jsonvalue.Object); ok && intent.Value("state") != intentLive {
+		return true
+	}
+	if answer.Trailer.Has("startup_quota") {
+		return true
+	}
+	return answer.Code != 0 && answer.Trailer.Value("created") != false && answer.Trailer.Value("terminal") != true &&
+		answer.Refused() == ""
 }
 
 // StartedHere is the identity of lane in a target's answer when it is the lane of the start nonce names (it runs
@@ -1991,9 +2033,6 @@ func ForwardedRoute(args *StartArgs, envelope *Envelope) error {
 		return err
 	}
 	route := envelope.Start
-	if err := forwardedSeat(args.Name, route); err != nil {
-		return err
-	}
 	if nonce, ok := route.Get("nonce"); ok && !noncePattern.MatchString(textOf(nonce)) {
 		return Fail("the forwarded start carries an invalid start nonce %s; nothing was started here",
 			jsonvalue.Repr(nonce))
@@ -2035,7 +2074,12 @@ func ForwardedRoute(args *StartArgs, envelope *Envelope) error {
 		args.KeepBrief = nil
 	}
 	args.Authors, args.ReviewFor = textList(route.Value("authors")), textList(route.Value("review_for"))
-	if err := forwardedReviewRefusal(args, forwardedSameVendor(args, route, billing.Pi())); err != nil {
+	if err := forwardedSeatRoute(args, route, billing.Pi()); err != nil {
+		return err
+	}
+	// A seat of the authors' vendor is the owner's explicit request (#645): the review check's same-vendor case alone
+	// gives way to it, its other checks hold.
+	if err := forwardedReviewRefusal(args, args.Seat != nil || forwardedSameVendor(args, route, billing.Pi())); err != nil {
 		return err
 	}
 	if args.Role != "" {

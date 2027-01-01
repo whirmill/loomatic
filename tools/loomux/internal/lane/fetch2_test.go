@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -271,7 +272,7 @@ func TestATargetOnTheInterfaceBeforeHoldersIsRefusedAStart(t *testing.T) {
 		"path": "/srv/wt-feat-y", "origin": nil, "origin_known": false, "commit": nil, "left": 1.0})
 	f.withConstants(map[string]any{"mux_lane.forwarding.REMOTE_TOOL": "other-lane"}, func() {
 		refused := f.lane(startArgsOn("fix-y", f.worktree, "--wt-branch", "feat/y"), "FAKE_INTERFACE=3")
-		if refused.code != 1 || !strings.Contains(refused.stderr, "box2 speaks forwarding interface 3, this machine 4: sync the mux "+
+		if refused.code != 1 || !strings.Contains(refused.stderr, "box2 speaks forwarding interface 3, this machine "+strconv.Itoa(ForwardInterface())+": sync the mux "+
 			"component on box2") || exists(f.pendingPath("fix-y")) || exists(f.peer+"/fix-y") {
 			t.Error(refused)
 		}

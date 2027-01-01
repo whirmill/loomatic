@@ -138,16 +138,21 @@ func TestAnotherInterfaceThereRefusesBeforeAnythingAndNamesTheMachineToSync(t *t
 	f := newForward(t)
 	args := []string{"start", "fix-x", "--kind", "claude", "--cwd", f.worktree, "--machine", "box2"}
 	f.withConstants(map[string]any{"mux_lane.forwarding.REMOTE_TOOL": "other-lane"}, func() {
-		for _, test := range [][2]string{{"99", "this machine"}, {"0", "box2"}} {
-			refused := f.lane(args, "FAKE_INTERFACE="+test[0])
-			if refused.code != 1 || !strings.Contains(refused.stderr, "box2 speaks forwarding interface "+test[0]+", this machine 4: sync the mux component on "+test[1]) {
-				t.Error(test, refused)
-			}
+		refused := f.lane(args, "FAKE_INTERFACE=0")
+		if refused.code != 1 || !strings.Contains(refused.stderr, "box2 speaks forwarding interface 0, this machine "+
+			strconv.Itoa(ForwardInterface())+": sync the mux component on box2") {
+			t.Error(refused)
+		}
+		if found, _ := filepath.Glob(globEscape(f.peer) + "/fix-x*"); len(f.peerCalls()) != 0 || len(found) != 0 {
+			t.Fatal(f.peerCalls(), found)
+		}
+		// A newer target serves a start at every interface from the start's floor (#650: each content has its own
+		// floor): a plain start, sent at 3, runs there.
+		newer := []string{"start", "fix-n", "--kind", "claude", "--cwd", f.worktree, "--machine", "box2"}
+		if served := f.lane(newer, "FAKE_INTERFACE=99"); served.code != 0 || !exists(f.peer+"/fix-n/.meta/lane.json") {
+			t.Error("a newer target serves an older caller's plain start", served)
 		}
 	})
-	if found, _ := filepath.Glob(globEscape(f.peer) + "/fix-x*"); len(f.peerCalls()) != 0 || len(found) != 0 {
-		t.Fatal(f.peerCalls(), found)
-	}
 	f.withConstants(map[string]any{"mux_lane.forwarding.REMOTE_TOOL": "old-lane"}, func() {
 		if old := f.lane(args); !strings.Contains(old.stderr, "the lane on box2 predates forwarding: sync the mux component there") {
 			t.Error(old)
@@ -171,7 +176,7 @@ func TestAnInterface1MachineOnEitherSideRefusesAWaitNamingTheOneToSync(t *testin
 	for _, test := range []struct {
 		out              laneRun
 		machine, numbers string
-	}{{there, "box2", "interface 1, this machine 4"}, {here, "this machine", "interface 4, this machine 1"}} {
+	}{{there, "box2", "interface 1, this machine " + strconv.Itoa(ForwardInterface())}, {here, "this machine", "interface " + strconv.Itoa(ForwardInterface()) + ", this machine 1"}} {
 		shown := test.out.stdout + test.out.stderr
 		if test.out.code != 1 || !strings.Contains(shown, "lane wait fix-x on box2: box2 speaks forwarding "+test.numbers+": sync the mux component on "+test.machine) ||
 			strings.Contains(test.out.stdout, "RESULT: done") {

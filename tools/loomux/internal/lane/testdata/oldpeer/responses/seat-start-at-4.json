@@ -1,0 +1,5 @@
+{
+  "exit": 1,
+  "stdout": "\u001elane-forwarded {\"interface\":4,\"code\":1,\"created\":false,\"records\":{\"rev-x\":null},\"send_ids\":{},\"quota\":[],\"nonce\":\"abababababababababababababababab\"}\n",
+  "stderr": "lane start: the forwarded start of rev-x carries a panel seat: a panel seat runs only on its coordinator's machine; nothing was started here\n"
+}
