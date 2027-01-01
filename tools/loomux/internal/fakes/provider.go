@@ -753,8 +753,9 @@ func (f *Provider) PIDs() []int {
 	var out []int
 	for _, field := range strings.Fields(string(data)) {
 		var pid int
-		fmt.Sscan(field, &pid)
-		out = append(out, pid)
+		if _, err := fmt.Sscan(field, &pid); err == nil && pid > 1 {
+			out = append(out, pid)
+		}
 	}
 	return out
 }
@@ -767,8 +768,17 @@ func (f *Provider) Cleanup() []int { return KillGroups(f.PIDs()...) }
 const killWait = 10 * time.Second
 
 // KillGroups kills these process groups and waits until none of their processes runs: the groups still running after
-// killWait. A SIGKILL is only sent when kill returns: its process may still end the system call it is in (#689).
+// killWait. A SIGKILL is only sent when kill returns: its process may still end the system call it is in (#689). A
+// group of 1 or less is dropped (kill(0) is the caller's own group, kill(-1) every process it may signal). On Linux an
+// unreaped zombie still counts: the caller reaps its direct children in these groups (Provider.launch waits on each).
 func KillGroups(groups ...int) []int {
+	valid := groups[:0:0]
+	for _, group := range groups {
+		if group > 1 {
+			valid = append(valid, group)
+		}
+	}
+	groups = valid
 	for _, group := range groups {
 		unix.Kill(-group, unix.SIGKILL)
 	}
