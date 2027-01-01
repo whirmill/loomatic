@@ -565,6 +565,48 @@ func TestALaneTheRunDoesNotReplaceChecksTheTable(t *testing.T) {
 	}
 }
 
+// A ~/.local/bin linked into the checkout becomes a real directory before loomux is placed, with a copy of what each link
+// in it led to: a lane linked to loomux there is left the old binary under git and herdr, so it checks the table. mux
+// links it again, so the new loomux does.
+func TestALaneTheInstallCopiesOutOfTheCheckoutChecksTheTable(t *testing.T) {
+	for _, component := range []string{"git", "herdr", "mux"} {
+		c := newCohortMachine(t)
+		c.withGo(t)
+		c.installedLane(t, laneScript("old", "pi_aliases"))
+		bin, legacy := filepath.Join(c.home, ".local/bin"), filepath.Join(c.repo, "legacy-bin")
+		if err := errors.Join(os.Rename(bin, legacy), os.Symlink(legacy, bin)); err != nil {
+			t.Fatal(err)
+		}
+		lane, loomux := filepath.Join(bin, "lane"), filepath.Join(bin, "loomux")
+		old := readText(t, lane)
+		c.table(t, aliasTable)
+		before := c.state(t)
+		code, output := c.run(t, component, c.withOverlay(c.configurationOnly()...))
+		if component == "mux" {
+			if code != 0 || readText(t, c.routing()) != aliasTable || readText(t, lane) != readText(t, c.lane) {
+				t.Fatalf("%d\n%s", code, tail(output))
+			}
+			continue
+		}
+		if code != 1 || !strings.Contains(output, "is refused by this machine's lane ("+lane+"): lane route: ") ||
+			!strings.Contains(output, "--components mux;") {
+			t.Fatalf("%s: %d, the table is there: %v, lane is the old one: %v\n%s", component, code, exists(c.routing()),
+				readText(t, lane) == old, tail(output))
+		}
+		c.unchanged(t, before, output)
+		if calls := c.calls(t, "lane "); !reflect.DeepEqual(calls, []string{"lane old"}) {
+			t.Fatalf("%s: checked by %q", component, calls)
+		}
+		// One the old lane loads goes in, and that lane is what the install leaves beside the new loomux.
+		c.checkout(t, laneScript("new", "claude"))
+		c.table(t, plainTable)
+		if code, output := c.run(t, component, c.withOverlay(c.configurationOnly()...)); code != 0 ||
+			readText(t, c.routing()) != plainTable || readText(t, lane) != old || readText(t, loomux) != readText(t, c.lane) {
+			t.Fatalf("%s: %d\n%s", component, code, tail(output))
+		}
+	}
+}
+
 // A run that changes Pi packages calling loomux and leaves the lane as it is: only beside a lane that is this
 // checkout's loomux. Pi alone, a GPU kit's pi-gpu, and git beside a lane of its own.
 func TestPiPackagesChangeOnlyBesideTheirOwnLoomux(t *testing.T) {

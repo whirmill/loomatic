@@ -59,7 +59,7 @@ const (
 // cohortState is a run's loomux cohort.
 type cohortState struct {
 	carriers []string // the run's components that install loomux
-	stands   bool     // the machine's lane is a file of its own that none of them replaces
+	stands   bool     // the machine's lane is, or becomes, a file of its own that none of them replaces
 	staging  string   // the scratch directory of this run's loomux
 	loomux   string   // this checkout's loomux ("" when the run has none)
 	origin   string   // where it comes from, for the lines
@@ -95,7 +95,7 @@ func (a *App) loomuxCarriers(components []string) []string {
 }
 
 // laneStands reports the machine's lane stays another binary though carriers install loomux: none of them links lane (mux
-// does; git and herdr place only the binary), and it is no link to that binary.
+// does; git and herdr place only the binary), and it is no link to that binary, or one the install turns into a copy.
 func (a *App) laneStands(carriers []string) bool {
 	lane := filepath.Join(a.Home, InstalledLane)
 	if _, err := os.Stat(lane); len(carriers) == 0 || errors.Is(err, os.ErrNotExist) {
@@ -107,6 +107,12 @@ func (a *App) laneStands(carriers []string) bool {
 				return false
 			}
 		}
+	}
+	// A ~/.local/bin linked into the checkout becomes a real directory before loomux is placed, its own links copied as
+	// the files they lead to (MaterializeRepoBackedTargetPath): lane is then the old binary, whatever it linked to. The
+	// install lock refuses a link above it.
+	if bin := filepath.Dir(lane); isLink(bin) && a.PathResolvesWithinRepo(bin) {
+		return true
 	}
 	// Followed link by link: the run replaces the loomux file itself, so where that one leads does not matter.
 	place := func(path string) string {

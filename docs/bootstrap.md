@@ -71,8 +71,9 @@ table change together (#649; `tools/installer/internal/app/cohort.go`):
   effect, with `lane route --json` on a copy: the overlay's, else the one already at
   `${XDG_CONFIG_HOME:-~/.config}/loomux/routing.toml`, which no overlay need manage. A lane the run does not replace
   checks the overlay's table itself: where no component installs loomux, or where only `git` or `herdr` does and
-  `~/.local/bin/lane` is a file of its own (they do not link it, `mux` does). `--dry-run` builds nothing and only names
-  the check of a loomux it would install.
+  `~/.local/bin/lane` is a file of its own (they do not link it, `mux` does) or becomes one: an install replaces a
+  `~/.local/bin` linked into the checkout with a real copy, in which `lane` is the former binary. `--dry-run` builds
+  nothing and only names the check of a loomux it would install.
 - **Before anything changes.** A refusal, exit 1, comes before the renamed GPU kits' directories move, the package lists,
   the release's receipt and any binary, Pi file or configuration. One exception, on an explicit install that cannot have
   its loomux yet (no pinned Go or a module missing, and always with `--binary-source release`, which verifies the release
