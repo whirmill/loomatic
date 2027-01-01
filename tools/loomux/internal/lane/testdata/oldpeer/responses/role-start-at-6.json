@@ -1,0 +1,5 @@
+{
+  "exit": 2,
+  "stdout": "\u001elane-forwarded {\"interface\":4,\"error\":\"interface\",\"message\":\"this machine's lane speaks forwarding interface 4, the caller 6: sync the mux component on the machine with the lower number (installer/sync install --yes --skip-dependency-install there); nothing was done here\",\"created\":false,\"theirs\":4}\n",
+  "stderr": "lane forwarded: this machine's lane speaks forwarding interface 4, the caller 6: sync the mux component on the machine with the lower number (installer/sync install --yes --skip-dependency-install there); nothing was done here\n"
+}

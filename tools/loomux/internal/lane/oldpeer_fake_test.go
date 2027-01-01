@@ -1,6 +1,7 @@
 package lane
 
-// The old peer of #650: the lane installed from main (testdata/oldpeer/SOURCE names its commit), modeled by the
+// The old peer of #650: the lane installed from main (testdata/oldpeer/SOURCE names its commit; testdata/oldpeer5 is
+// the one of #649, a lane of interface 5), modeled by the
 // request/response transcripts testdata/oldpeer/record.sh recorded from it, never by this version's code with another
 // ForwardInterface. oldPeerMain replays them as `lane forwarded --interface N` on the saved machine (REMOTE_TOOL
 // old-peer), rebinding the request's slots: its transport nonce, its start nonce and its lane's name.
@@ -41,7 +42,14 @@ type oldPeerResponse struct {
 // oldPeerDir is the transcripts' directory.
 func oldPeerDir(t *testing.T) string {
 	t.Helper()
-	path, err := filepath.Abs("testdata/oldpeer")
+	return oldPeerDirOf(t, "oldpeer")
+}
+
+// oldPeerDirOf is the transcripts' directory testdata/<name>: oldpeer (#650, a lane of interface 4) or oldpeer5 (#649,
+// the lane of interface 5 from main before the class verbs).
+func oldPeerDirOf(t *testing.T, name string) string {
+	t.Helper()
+	path, err := filepath.Abs(filepath.Join("testdata", name))
 	if err != nil || !isDir(path) {
 		t.Fatal("no old-peer transcripts", err)
 	}
@@ -51,8 +59,14 @@ func oldPeerDir(t *testing.T) string {
 // installOldPeer puts the replaying old peer in bin: its REMOTE_TOOL is old-peer, and the runs need oldPeerEnv.
 func installOldPeer(t *testing.T, bin string) string {
 	t.Helper()
+	return installOldPeerOf(t, bin, "oldpeer")
+}
+
+// installOldPeerOf is installOldPeer replaying testdata/<name>.
+func installOldPeerOf(t *testing.T, bin, name string) string {
+	t.Helper()
 	writeScript(t, bin+"/old-peer", fakeWrapper("old-peer"))
-	return "FAKE_OLD_PEER=" + oldPeerDir(t)
+	return "FAKE_OLD_PEER=" + oldPeerDirOf(t, name)
 }
 
 // oldPeerMain is the old peer's `forwarded --interface N`: the recorded answer of the request of that interface and

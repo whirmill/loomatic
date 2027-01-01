@@ -1,0 +1,26 @@
+{
+  "interface": 2,
+  "match": {
+    "command": "status",
+    "seat": false
+  },
+  "envelope": {
+    "interface": 2,
+    "nonce": "abababababababababababababababab",
+    "backend": "herdr",
+    "caller": {
+      "machine": "mac",
+      "pane": "w9:p1",
+      "target": "box2"
+    },
+    "files": [],
+    "cursors": {},
+    "expect": {},
+    "held": false,
+    "argv": [
+      "status",
+      "--json"
+    ],
+    "start": {}
+  }
+}

@@ -1,0 +1,5 @@
+{
+  "exit": 1,
+  "stdout": "\u001elane-forwarded {\"interface\":5,\"code\":1,\"created\":false,\"records\":{\"rev-y\":null},\"send_ids\":{},\"quota\":[],\"nonce\":\"abababababababababababababababab\"}\n",
+  "stderr": "lane start: /nonexistent/old-peer-cwd is not a directory on this machine\n"
+}

@@ -11,7 +11,10 @@ import (
 	"github.com/whirmill/loomatic/internal/jsonvalue"
 )
 
-const reviewPinRoutes = `[[roles.review.routes]]
+const reviewPinRoutes = `[roles.review]
+class = "review"
+
+[[roles.review.routes]]
 kind = "claude"
 model = "claude-opus-5-5"
 effort = "high"
@@ -21,6 +24,7 @@ kind = "agy"
 model = "gemini-4-neon-high"
 
 [roles.writer]
+class = "write"
 kind = "claude"
 model = "claude-opus-5-5"
 effort = "high"
@@ -72,7 +76,7 @@ func TestAReviewStartRefusesAHarnessOrModelChosenByHand(t *testing.T) {
 func TestAListedReviewModelIsNoHandChoice(t *testing.T) {
 	r := newRoutingTables(t)
 	path := r.table("[[billing.listed]]\nrole = \"review\"\nprovider = \"openrouter-alt\"\nmodel = \"openai/model-c\"\n\n" +
-		"[roles.review]\nkind = \"pi\"\nmodel = \"google/gemini-4-neon\"\neffort = \"high\"\n")
+		"[roles.review]\nclass = \"review\"\nkind = \"pi\"\nmodel = \"google/gemini-4-neon\"\neffort = \"high\"\n")
 	for model, words := range map[string]string{
 		"openrouter-alt/openai/model-c":      "starts only as --kind pi --model openrouter-alt/openai/model-c",
 		"openrouter-alt/openai/model-c:high": "starts only as --kind pi --model openrouter-alt/openai/model-c:high",
@@ -97,7 +101,7 @@ func TestAListedReviewModelIsNoHandChoice(t *testing.T) {
 // (never route 1 with route 2's model and route 1's effort); route 1's model passes (#370 review).
 func TestAReviewModelOfALaterRouteOfRoute1sKindIsPointedToItsRoute(t *testing.T) {
 	r := newRoutingTables(t)
-	path := r.table("[[roles.review.routes]]\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\neffort = \"high\"\n\n" +
+	path := r.table("[roles.review]\nclass = \"review\"\n\n[[roles.review.routes]]\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\neffort = \"high\"\n\n" +
 		"[[roles.review.routes]]\nkind = \"claude\"\nmodel = \"claude-sonnet-5-5\"\neffort = \"medium\"\n\n" +
 		"[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"google-ai-ultra/gemini-4-neon\"\neffort = \"high\"\n\n" +
 		"[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"openai-codex/gpt-6.2-sol\"\neffort = \"medium\"\n")
@@ -162,7 +166,7 @@ func reviewListedRoutes(metered string, piRoute bool) string {
 	text := "[billing]\nmetered = \"" + metered + "\"\n\n" +
 		"[[billing.listed]]\nrole = \"review\"\nprovider = \"openrouter-alt\"\nmodel = \"openai/gpt-6.2-sol\"\n\n" +
 		"[[billing.listed]]\nrole = \"review\"\nprovider = \"openrouter-alt\"\nmodel = \"openai/gpt-6.3-astra\"\n\n" +
-		"[[roles.review.routes]]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n"
+		"[roles.review]\nclass = \"review\"\n\n[[roles.review.routes]]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n"
 	if piRoute {
 		text += "\n[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"google-ai-ultra/gemini-4-neon\"\neffort = \"high\"\n"
 	}

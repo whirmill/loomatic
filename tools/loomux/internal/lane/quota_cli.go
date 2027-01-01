@@ -51,7 +51,7 @@ func fallbackLeft(role string, record *jsonvalue.Object, index int) string {
 func unrouted(role string) bool {
 	path := TablePath()
 	if !isFile(path) {
-		return ExplicitOnly(DefaultClasses[role])
+		return ExplicitOnly(BoundClasses[role])
 	}
 	chains, err := LoadTable(path)
 	if err != nil {

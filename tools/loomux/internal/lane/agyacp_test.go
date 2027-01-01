@@ -97,11 +97,11 @@ func TestAnAgyACPTurnsQuotaErrorIsDetected(t *testing.T) {
 	}
 }
 
-const agyACPTable = "[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"agy-acp/gemini-4-neon-high\"\n\n" +
+const agyACPTable = "[roles.review]\nclass = \"review\"\n\n[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"agy-acp/gemini-4-neon-high\"\n\n" +
 	"[[roles.review.routes]]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n\n" +
 	"[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"agy-acp/claude-opus-5-5-high\"\n\n" +
 	"[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"google-ai-ultra/gemini-4-neon\"\neffort = \"high\"\n\n" +
-	"[roles.ops]\nkind = \"pi\"\nmodel = \"agy-acp/gemini-4-carbon-high\"\n"
+	"[roles.ops]\nclass = \"read\"\nkind = \"pi\"\nmodel = \"agy-acp/gemini-4-carbon-high\"\n"
 
 func writeAgyACPTable(t *testing.T) {
 	t.Helper()
@@ -197,12 +197,12 @@ func TestAnAgyACPLoginCheckNeedsItsModelInAReadableTable(t *testing.T) {
 func TestAnAgyACPOrchestratorRouteRefusesTheTable(t *testing.T) {
 	r := newRoutingTables(t)
 	for _, model := range orchestrators {
-		_, err := LoadTable(r.table("[roles.ops]\nkind = \"pi\"\nmodel = \"agy-acp/" + model + "\"\n"))
+		_, err := LoadTable(r.table("[roles.ops]\nclass = \"read\"\nkind = \"pi\"\nmodel = \"agy-acp/" + model + "\"\n"))
 		if err == nil || !strings.Contains(errText(err), "[roles.ops]: agy model agy-acp/"+model+orchestratorWords) {
 			t.Errorf("%s: %v", model, err)
 		}
 	}
-	if _, err := LoadTable(r.table("[roles.ops]\nkind = \"pi\"\nmodel = \"openrouter/acme/orchestrator-x\"\n" +
+	if _, err := LoadTable(r.table("[roles.ops]\nclass = \"read\"\nkind = \"pi\"\nmodel = \"openrouter/acme/orchestrator-x\"\n" +
 		"[billing]\nmetered = \"allow\"\n")); err != nil {
 		t.Errorf("another Pi provider's model is no agy model: %v", err)
 	}
@@ -228,7 +228,7 @@ func TestAnAgyACPOrchestratorStartIsRefusedBeforeForwardingAndThere(t *testing.T
 		t.Error(refused, f.sshArgvs())
 	}
 	f.nothingStarted(f.forwardedThere([]string{"start", "fix-y", "--kind", "pi", "--model", model, "--cwd", f.worktree},
-		map[string]any{"role": "review", "routed": true, "explicit": []any{}}, nil),
+		map[string]any{"role": "review", "role_class": "review", "routed": true, "explicit": []any{}}, nil),
 		"the forwarded start of fix-y: agy model "+model+orchestratorWords)
 }
 
@@ -240,7 +240,7 @@ func TestAForwardedAgyACPOrchestratorStartIsRefusedThereOnRex(t *testing.T) {
 		"argv":   []string{"start", "fix-x", "--kind", "pi", "--model", model, "--cwd", f.cwd},
 		"caller": map[string]any{"machine": "mac", "pane": "block:09-mac", "target": "box2"}, "files": []any{},
 		"cursors": map[string]any{}, "expect": map[string]any{}, "held": false,
-		"start": map[string]any{"role": "review", "routed": true, "explicit": []any{}}})
+		"start": map[string]any{"role": "review", "role_class": "review", "routed": true, "explicit": []any{}}})
 	out := runInput(t, f.laneBin, []string{"forwarded", "--interface", strconv.Itoa(ForwardInterface())},
 		withoutKeys(f.env(), "REX_BLOCK"), string(envelope)+"\n")
 	if out.code == 0 || !strings.Contains(out.stderr, "the forwarded start of fix-x: agy model "+model+orchestratorWords) ||

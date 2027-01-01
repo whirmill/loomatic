@@ -394,8 +394,8 @@ func ForwardedMain(iface int, run func([]string) int) int {
 	// An older caller's commands are still served (ForwardInterfaceFloor), but a start only from StartInterfaceFloor
 	// and an env-files only from EnvFilesInterface (wt-env's, #411): each content is checked against its own floor
 	// where it is read (a base bundle at BundleInterface, ReceiveBaseBundle; holders, never sent below 4, are honored
-	// however they come, LeftBehindHolder; a panel seat at PanelSeatInterface, checkedSeatEnvelope). A newer
-	// caller's never.
+	// however they come, LeftBehindHolder; a panel seat at PanelSeatInterface, checkedSeatEnvelope; a role at
+	// ClassInterface, below). A newer caller's never.
 	older := iface >= ForwardInterfaceFloor && iface < ForwardInterface()
 	if iface != ForwardInterface() && !older {
 		return interfaceRefusal("")
@@ -412,6 +412,17 @@ func ForwardedMain(iface int, run func([]string) int) int {
 	// forged, a terminal refusal, never the floor's `created: false`, which moves a placed start (#686).
 	if reason := checkedSeatEnvelope(envelope); reason != "" {
 		return refuseTerminal(reason)
+	}
+	// A class without a role (#649), at any interface: no caller sends one (a roleless start's class is null), so it is
+	// forged, a terminal refusal before anything is done here, never a roleless start that drops its class.
+	if envelope.Argv[0] == "start" && envelope.Start.Value("role") == nil && envelope.Start.Value("role_class") != nil {
+		return refuseTerminal(classWithoutRole(envelope.Start.Value("role_class")))
+	}
+	// A role below ClassInterface (#649): its caller's class is the spelling before the verbs, or none; refused as an
+	// interface gap before anything is done here, so that caller names the machine to sync.
+	if envelope.Argv[0] == "start" && envelope.Start.Value("role") != nil && iface < ClassInterface {
+		return interfaceRefusal(fmt.Sprintf(" (a start with a role needs %d on both machines: role classes as verbs, "+
+			"#649)", ClassInterface))
 	}
 	if envelope.Argv[0] == "start" && iface < StartInterfaceFloor {
 		return interfaceRefusal(fmt.Sprintf(" (a start needs %d on both machines)", StartInterfaceFloor))

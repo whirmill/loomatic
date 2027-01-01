@@ -16,10 +16,10 @@ import (
 const (
 	agyBanner = "⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 34h46m5s."
 	agyKey    = "agy/gemini-4-neon-high"
-	agyCodex  = "[[roles.review.routes]]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n\n" +
+	agyCodex  = "[roles.review]\nclass = \"review\"\n\n[[roles.review.routes]]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n\n" +
 		"[[roles.review.routes]]\nkind = \"codex\"\nmodel = \"gpt-6.2-sol\"\n"
 	rerouteTask   = "## Objective\n\nDo the thing.\n\n## Acceptance\n\nIt is done.\n"
-	codexAgyCodex = "[[roles.review.routes]]\nkind = \"codex\"\nmodel = \"gpt-6.2-sol\"\n\n" +
+	codexAgyCodex = "[roles.review]\nclass = \"review\"\n\n[[roles.review.routes]]\nkind = \"codex\"\nmodel = \"gpt-6.2-sol\"\n\n" +
 		"[[roles.review.routes]]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n\n" +
 		"[[roles.review.routes]]\nkind = \"codex\"\nmodel = \"gpt-6.1-terra\"\n"
 )

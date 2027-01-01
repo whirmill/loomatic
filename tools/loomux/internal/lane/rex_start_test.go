@@ -286,7 +286,7 @@ func TestAFailedScreenReadIsUnreadable(t *testing.T) {
 func TestARoleAndAWtBranchStartOnRex(t *testing.T) {
 	f := newRexFixture(t)
 	config := f.tmp + "/config"
-	seed(t, config, map[string]string{"loomux/routing.toml": "[roles.writer]\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\n" +
+	seed(t, config, map[string]string{"loomux/routing.toml": "[roles.writer]\nclass = \"write\"\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\n" +
 		"effort = \"high\"\n"})
 	done := f.lane([]string{"start", "lane-w", "--role", "writer", "--cwd", f.cwd}, "FAKE_AGENT_MODE=idle",
 		"XDG_CONFIG_HOME="+config)

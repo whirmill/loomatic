@@ -30,7 +30,7 @@ func statusRow(t *testing.T, out, lane string) map[string]any {
 func TestAStatusRowShowsTheModelEffortAndClassItsRoleStartResolved(t *testing.T) {
 	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		checks := e.logins()
-		e.routing("[roles.writer]\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\neffort = \"high\"\n")
+		e.routing("[roles.writer]\nclass = \"write\"\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\neffort = \"high\"\n")
 		if code, out, errs := e.start(checks, "lane-w", "--role", "writer"); code != 0 {
 			t.Fatal(code, out, errs)
 		}
@@ -81,16 +81,17 @@ func TestAForwardedStatusRowShowsTheModelEffortAndClassItsStartResolved(t *testi
 func TestAStatusRowShowsTheRecordsClassAndTheHarnessDefault(t *testing.T) {
 	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		checks := e.logins()
-		e.routing("[roles.writer]\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\neffort = \"high\"\n")
+		e.routing("[roles.writer]\nclass = \"write\"\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\neffort = \"high\"\n")
 		if code, out, errs := e.start(checks, "lane-w", "--role", "writer"); code != 0 {
 			t.Fatal(code, out, errs)
 		}
-		e.updateStart("lane-w", func(data *jsonvalue.Object) { data.Delete("role_class") })
+		// A record before classes: a protected role's is its bound class (#649; writer is no longer built in).
+		e.updateStart("lane-w", func(data *jsonvalue.Object) { data.Set("role", "review").Delete("role_class") })
 		if code, out, errs := e.start(checks, "lane-m", "--kind", "claude", "--model", "claude-haiku-5-5"); code != 0 {
 			t.Fatal(code, out, errs)
 		}
 		code, out, errs := e.run("status", "--json", "--all")
-		if row := statusRow(t, out, "lane-w"); code != 0 || row == nil || row["class"] != "write" {
+		if row := statusRow(t, out, "lane-w"); code != 0 || row == nil || row["class"] != "review" {
 			t.Fatalf("%d %v %s", code, row, errs)
 		}
 		if row := statusRow(t, out, "lane-m"); row == nil || row["model"] != "claude-haiku-5-5" || row["effort"] != nil ||
@@ -98,7 +99,7 @@ func TestAStatusRowShowsTheRecordsClassAndTheHarnessDefault(t *testing.T) {
 			t.Fatalf("%v", row)
 		}
 		code, out, errs = e.run("status", "--all")
-		if code != 0 || !strings.Contains(out, "\n  runs: model claude-opus-5-5, effort high; role writer, class write\n") ||
+		if code != 0 || !strings.Contains(out, "\n  runs: model claude-opus-5-5, effort high; role review, class review\n") ||
 			!strings.Contains(out, "\n  runs: model claude-haiku-5-5, effort harness default\n") {
 			t.Fatalf("%d %s %s", code, out, errs)
 		}

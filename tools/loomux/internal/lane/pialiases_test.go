@@ -16,8 +16,8 @@ import (
 
 const (
 	aliasBilling = "[billing]\nmetered = \"deny\"\n\n[billing.pi_aliases]\nopenai-codex-work = \"openai-codex\"\n\n"
-	aliasReview  = "[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"openai-codex-work/gpt-6.2-sol\"\n\n"
-	claudeWriter = "[roles.writer]\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\n\n"
+	aliasReview  = "[roles.review]\nclass = \"review\"\n\n[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"openai-codex-work/gpt-6.2-sol\"\n\n"
+	claudeWriter = "[roles.writer]\nclass = \"write\"\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\n\n"
 )
 
 func TestPiAliasesAreReadFromBillingAndCheckedKeyAndTarget(t *testing.T) {
@@ -87,10 +87,10 @@ func TestATableLoadsWithAliasRoutesAsSubscriptionEntries(t *testing.T) {
 	for name, text := range map[string]string{
 		"an alias fallback, unlisted":       aliasBilling + claudeWriter + geminiReview + aliasReview,
 		"coverage resting on the alias":     aliasBilling + claudeWriter + aliasReview,
-		"the #415 flag on an alias entry":   aliasBilling + "[roles.writer]\nkind = \"codex\"\nmodel = \"gpt-6.2-sol\"\n\n" + geminiReview + strings.Replace(aliasReview, "\n\n", "\nsame_vendor_fallback = true\n\n", 1),
+		"the #415 flag on an alias entry":   aliasBilling + "[roles.writer]\nclass = \"write\"\nkind = \"codex\"\nmodel = \"gpt-6.2-sol\"\n\n" + geminiReview + strings.Replace(aliasReview, "gpt-6.2-sol\"\n\n", "gpt-6.2-sol\"\nsame_vendor_fallback = true\n\n", 1),
 		"an alias before a metered listed":  strings.Replace(aliasBilling, "\"deny\"", "\"listed\"", 1) + strings.TrimPrefix(listed, "\n") + claudeWriter + aliasReview + meteredReview,
-		"an alias role of another class":    aliasBilling + "[roles.ops]\nkind = \"pi\"\nmodel = \"openai-codex-work/gpt-6-luna\"\n",
-		"an alias after a metered one: ops": aliasBilling + "[[roles.ops.routes]]\nkind = \"pi\"\nmodel = \"openai-codex-work/gpt-6-luna\"\n\n[[roles.ops.routes]]\nkind = \"claude\"\n",
+		"an alias role of another class":    aliasBilling + "[roles.ops]\nclass = \"read\"\nkind = \"pi\"\nmodel = \"openai-codex-work/gpt-6-luna\"\n",
+		"an alias after a metered one: ops": aliasBilling + "[roles.ops]\nclass = \"read\"\n\n[[roles.ops.routes]]\nkind = \"pi\"\nmodel = \"openai-codex-work/gpt-6-luna\"\n\n[[roles.ops.routes]]\nkind = \"claude\"\n",
 	} {
 		if _, err := LoadTable(r.table(text)); err != nil {
 			t.Errorf("%s: %v", name, err)
@@ -100,10 +100,10 @@ func TestATableLoadsWithAliasRoutesAsSubscriptionEntries(t *testing.T) {
 	for name, test := range map[string][2]string{
 		"undeclared alias, primary":  {without + claudeWriter + aliasReview, "provider openai-codex-work is named like an OpenAI subscription alias"},
 		"undeclared alias, fallback": {without + claudeWriter + geminiReview + aliasReview, "declares no [billing.pi_aliases] openai-codex-work"},
-		"another alias":              {aliasBilling + "[roles.ops]\nkind = \"pi\"\nmodel = \"openai-codex-home/gpt-6-luna\"\n", "provider openai-codex-home is named like"},
+		"another alias":              {aliasBilling + "[roles.ops]\nclass = \"read\"\nkind = \"pi\"\nmodel = \"openai-codex-home/gpt-6-luna\"\n", "provider openai-codex-home is named like"},
 		"metered before the alias": {strings.Replace(aliasBilling, "\"deny\"", "\"listed\"", 1) + strings.TrimPrefix(listed, "\n") + claudeWriter + meteredReview + aliasReview,
 			"has the metered entry 1 (pi / openrouter-alt/openai/model-a) before the subscription entry 2 (pi / openai-codex-work/gpt-6.2-sol)"},
-		"coverage of an openai writer by its own alias": {aliasBilling + "[roles.writer]\nkind = \"codex\"\nmodel = \"gpt-6.2-sol\"\n\n" + aliasReview,
+		"coverage of an openai writer by its own alias": {aliasBilling + "[roles.writer]\nclass = \"write\"\nkind = \"codex\"\nmodel = \"gpt-6.2-sol\"\n\n" + aliasReview,
 			"vendor openai (role writer's route 1, codex / gpt-6.2-sol) is not covered"},
 	} {
 		if _, err := LoadTable(r.table(test[0])); err == nil || !strings.Contains(errText(err), test[1]) {
@@ -179,7 +179,7 @@ func TestTheReviewWalkTakesAnAliasEntryAsASubscriptionOne(t *testing.T) {
 	r := newRoutingTables(t)
 	listed := "[[billing.listed]]\nrole = \"review\"\nprovider = \"openrouter-alt\"\nmodel = \"openai/model-a\"\n\n"
 	text := strings.Replace(aliasBilling, "\"deny\"", "\"listed\"", 1) + listed +
-		"[roles.writer]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n\n" +
+		"[roles.writer]\nclass = \"write\"\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n\n" +
 		strings.Replace(geminiReview, "\n\n", "\nsame_vendor_fallback = true\n\n", 1) + aliasReview + meteredReview
 	path := r.table(text)
 	args := &RoleArgs{Role: "review", HasRole: true, Author: []string{"google"}}
@@ -194,7 +194,7 @@ func TestTheReviewWalkTakesAnAliasEntryAsASubscriptionOne(t *testing.T) {
 	if err != nil || !slices.Contains(again.WalkOrder(), 0) {
 		t.Fatal(again, err)
 	}
-	two := strings.Replace(aliasBilling, "\"deny\"", "\"listed\"", 1) + "[roles.writer]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n\n" +
+	two := strings.Replace(aliasBilling, "\"deny\"", "\"listed\"", 1) + "[roles.writer]\nclass = \"write\"\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n\n" +
 		strings.Replace(geminiReview, "\n\n", "\nsame_vendor_fallback = true\n\n", 1) + aliasReview
 	end := &RoleArgs{Role: "review", HasRole: true, Author: []string{"google"}, WalkFrom: 2}
 	if last, err := Plan(end, r.table(two)); err != nil || !slices.Equal(last.WalkOrder(), []int{0}) {
@@ -210,7 +210,7 @@ func TestTheReviewWalkTakesAnAliasEntryAsASubscriptionOne(t *testing.T) {
 }
 
 func TestQuotasFallbackLeftReadsTheTablesAliases(t *testing.T) {
-	text := strings.Replace(aliasBilling, "\"deny\"", "\"listed\"", 1) + "[roles.writer]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n\n" +
+	text := strings.Replace(aliasBilling, "\"deny\"", "\"listed\"", 1) + "[roles.writer]\nclass = \"write\"\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n\n" +
 		strings.Replace(geminiReview, "\n\n", "\nsame_vendor_fallback = true\n\n", 1) + aliasReview
 	path := TablePath()
 	if err := os.MkdirAll(path[:strings.LastIndex(path, "/")], 0o755); err != nil {
@@ -249,7 +249,7 @@ func TestLaneRoutePiAliasesPrintsTheAliasesOnly(t *testing.T) {
 		t.Fatal(done)
 	}
 	// [billing] alone is checked: a broken [roles.*] refuses no alias; a broken [billing] refuses all.
-	if broken := l.lane([]string{"route", "--pi-aliases"}, l.routing(aliasBilling+"[roles.review]\nkind = \"nope\"\n", true)); broken.code != 0 {
+	if broken := l.lane([]string{"route", "--pi-aliases"}, l.routing(aliasBilling+"[roles.review]\nclass = \"review\"\nkind = \"nope\"\n", true)); broken.code != 0 {
 		t.Error(broken)
 	}
 	if refused := l.lane([]string{"route", "--pi-aliases"}, l.routing("[billing.pi_aliases]\nopenai-codex-work = \"google-ai-ultra\"\n", true)); refused.code != 1 ||
@@ -365,7 +365,7 @@ func TestAnAliasStartChecksItsLoginWithoutPiAuthCheck(t *testing.T) {
 	l := newLifecycle(t)
 	agent := l.base + "/agent"
 	os.MkdirAll(agent, 0o700)
-	text := aliasBilling + claudeWriter + "[[roles.ops.routes]]\nkind = \"pi\"\nmodel = \"openai-codex-work/gpt-6-luna\"\neffort = \"high\"\n\n" +
+	text := aliasBilling + claudeWriter + "[roles.ops]\nclass = \"read\"\n\n[[roles.ops.routes]]\nkind = \"pi\"\nmodel = \"openai-codex-work/gpt-6-luna\"\neffort = \"high\"\n\n" +
 		"[[roles.ops.routes]]\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\n"
 	start := func(name string) laneRun {
 		os.Remove(l.calls)
@@ -412,7 +412,7 @@ func TestAnOptedInOpenAIOAuthRouteIsASubscriptionAndOnlyThen(t *testing.T) {
 		t.Error("openai is a subscription route only when opted in")
 	}
 	// The table and the billing check.
-	table := optIn + claudeWriter + "[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"openai/gpt-6.2-sol\"\n\n"
+	table := optIn + claudeWriter + "[roles.review]\nclass = \"review\"\n\n[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"openai/gpt-6.2-sol\"\n\n"
 	if _, err := LoadTable(r.table(table)); err != nil {
 		t.Error("coverage resting on the opted-in openai route:", err)
 	}
@@ -467,7 +467,7 @@ func TestAPanelSeatCountsAliasAndOptedInOAuthRoutesOnly(t *testing.T) {
 	listed := "[[billing.listed]]\nrole = \"review\"\nprovider = \"openai\"\nmodel = \"gpt-6.2-sol\"\n\n"
 	head := "[billing]\nmetered = \"listed\"\npi_oauth_subscriptions = [\"openai\"]\n\n[billing.pi_aliases]\n" +
 		"openai-codex-alt = \"openai-codex\"\nopenai-codex-team = \"openai-codex\"\n\n" + listed + claudeWriter
-	chain := "[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"openai-codex-alt/gpt-6.2-sol\"\n\n" + geminiReview +
+	chain := "[roles.review]\nclass = \"review\"\n\n[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"openai-codex-alt/gpt-6.2-sol\"\n\n" + geminiReview +
 		"[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"openai/gpt-6.2-sol\"\n\n"
 	seat := func(text string) (*RoutePlan, error) {
 		args := &RoleArgs{Role: "review", HasRole: true, Author: []string{"anthropic"}, PanelVendor: "openai", HasPanelVendor: true}

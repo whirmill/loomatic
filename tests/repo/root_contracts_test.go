@@ -186,7 +186,7 @@ func TestBudgetAndInvariants(t *testing.T) {
 		text := readRepo(t, target)
 		checkContract(t, harness, "default", text, defaultMarkers)
 		checkContract(t, harness, "bilingual", mustRender(t, harness, bilingualProfile), bilingualMarkers)
-		// Retired wording stays out: delegation now allows one sub-coordinator level (#115).
+		// Retired wording stays out: delegation now allows one coordinator-lane level (#115).
 		if strings.Contains(flat(text), "delegation never broadens authority or nests") {
 			t.Errorf("%s: the retired never-nests wording", harness)
 		}

@@ -21,10 +21,10 @@ func TestAnAgyOrchestratorModelRefusesTheTable(t *testing.T) {
 	r := newRoutingTables(t)
 	for _, model := range orchestrators {
 		for where, text := range map[string]string{
-			"[roles.ops]": "[roles.ops]\nkind = \"agy\"\nmodel = \"" + model + "\"\n",
+			"[roles.ops]": "[roles.ops]\nclass = \"read\"\nkind = \"agy\"\nmodel = \"" + model + "\"\n",
 			"[roles.review.routes] entry 2": chainOf("codex gpt-6.2-sol", "agy "+model) +
-				"[roles.ops]\nkind = \"codex\"\n",
-			"[roles.review.fallback]": "[roles.review]\nkind = \"codex\"\n[roles.review.fallback]\nkind = \"agy\"\nmodel = \"" + model + "\"\n",
+				"[roles.ops]\nclass = \"read\"\nkind = \"codex\"\n",
+			"[roles.review.fallback]": "[roles.review]\nclass = \"review\"\nkind = \"codex\"\n[roles.review.fallback]\nkind = \"agy\"\nmodel = \"" + model + "\"\n",
 		} {
 			_, err := LoadTable(r.table(text))
 			if err == nil || !strings.Contains(errText(err), where+": agy model "+model+orchestratorWords) {
@@ -45,7 +45,7 @@ func orchestratorStarts(model string) [][]string {
 		{"--role", "coordinator", "--kind", "agy", "--model", model, "--effort", "high"}}
 }
 
-const agyOps = "[roles.ops]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n"
+const agyOps = "[roles.ops]\nclass = \"read\"\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n"
 
 // One engine test for the Herdr and the Rex twin (#469): refused before any backend call, login check or record.
 func TestAnExplicitAgyOrchestratorStartIsRefused(t *testing.T) {
@@ -80,7 +80,7 @@ func TestAForwardedAgyOrchestratorStartIsRefusedThereOnHerdr(t *testing.T) {
 	f := newForward(t)
 	for _, model := range orchestrators {
 		f.nothingStarted(f.forwardedThere([]string{"start", "fix-x", "--kind", "agy", "--model", model, "--cwd", f.worktree},
-			map[string]any{"role": "review", "routed": true, "explicit": []any{}}, nil),
+			map[string]any{"role": "review", "role_class": "review", "routed": true, "explicit": []any{}}, nil),
 			"the forwarded start of fix-x: agy model "+model+orchestratorWords)
 	}
 }
@@ -93,7 +93,7 @@ func TestAForwardedAgyOrchestratorStartIsRefusedThereOnRex(t *testing.T) {
 			"argv":   []string{"start", "fix-x", "--kind", "agy", "--model", model, "--cwd", f.cwd},
 			"caller": map[string]any{"machine": "mac", "pane": "block:09-mac", "target": "box2"}, "files": []any{},
 			"cursors": map[string]any{}, "expect": map[string]any{}, "held": false,
-			"start": map[string]any{"role": "review", "routed": true, "explicit": []any{}}})
+			"start": map[string]any{"role": "review", "role_class": "review", "routed": true, "explicit": []any{}}})
 		out := runInput(t, f.laneBin, []string{"forwarded", "--interface", strconv.Itoa(ForwardInterface())}, withoutKeys(f.env(), "REX_BLOCK"), string(envelope)+"\n")
 		if out.code == 0 || !strings.Contains(out.stderr, "the forwarded start of fix-x: agy model "+model+orchestratorWords) ||
 			len(newWindowCalls(f)) != 0 || exists(f.lanes+"/fix-x/.meta/lane.json") {
@@ -122,7 +122,7 @@ func TestAMeteredEntryBeforeASubscriptionOneRefusesTheTable(t *testing.T) {
 			}
 		}
 	}
-	legacy := "[billing]\nmetered = \"listed\"\n" + billingListed + "\n[roles.review]\nkind = \"pi\"\nmodel = \"openrouter-alt/openai/model-a\"\n\n" +
+	legacy := "[billing]\nmetered = \"listed\"\n" + billingListed + "\n[roles.review]\nclass = \"review\"\nkind = \"pi\"\nmodel = \"openrouter-alt/openai/model-a\"\n\n" +
 		"[roles.review.fallback]\nkind = \"codex\"\n"
 	if _, err := LoadTable(r.table(legacy)); err == nil || !strings.Contains(errText(err), "before the subscription entry 2 (codex)") {
 		t.Errorf("the former fallback: %v", err)

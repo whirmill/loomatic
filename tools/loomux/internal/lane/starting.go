@@ -98,7 +98,7 @@ const AutocompactWindow = "600k"
 
 // Autocompact is the lane's `--autocompact` window ("" for none); class is its role's class.
 func Autocompact(kind, model, class string) string {
-	if kind == "claude" && model != "" && strings.Contains(strings.ToLower(model), "opus") && class != ClassCoordinator {
+	if kind == "claude" && model != "" && strings.Contains(strings.ToLower(model), "opus") && class != ClassCoordinate {
 		return AutocompactWindow
 	}
 	return ""
@@ -761,13 +761,13 @@ func CapCheck(name string, force bool, report *jsonvalue.Object) (string, error)
 }
 
 // LaneDepth are the new lane's depth fields: one deeper than its coordinator (a coordinator lane, its `parent`, or a
-// root); `orchestrate` only with a coordinator-class role.
+// root); `orchestrate` only with a coordinate-class role.
 func LaneDepth(class string) *jsonvalue.Object {
 	fields := jsonvalue.NewObject("depth", 1)
 	if Sub != nil {
 		fields = jsonvalue.NewObject("depth", Sub.Depth+1, "parent", Sub.Name)
 	}
-	if class == ClassCoordinator {
+	if class == ClassCoordinate {
 		fields.Set("orchestrate", true)
 	}
 	return fields
@@ -788,7 +788,7 @@ func DepthRefusal(name, class string) string {
 		return fmt.Sprintf("%s: %s is at depth %d, beyond LANE_MAX_DEPTH=%d, so it starts no lanes; start %s from a "+
 			"root coordinator or a coordinator lane above it", name, who, depth, limit, name)
 	}
-	if class == ClassCoordinator && depth+1 > limit {
+	if class == ClassCoordinate && depth+1 > limit {
 		where := ""
 		if Sub != nil {
 			where = "from a root coordinator, or "
@@ -806,7 +806,7 @@ func OwnerFacingRefusal(args *StartArgs) string {
 	switch {
 	case !args.OwnerFacing:
 		return ""
-	case args.Class != ClassCoordinator:
+	case args.Class != ClassCoordinate:
 		return "--owner-facing needs --role coordinator"
 	case args.Machine != "" || Forwarded != nil:
 		return "--owner-facing is local only in this version: no --machine"
@@ -1334,7 +1334,7 @@ func startHarness(args *StartArgs, record string, reservation int, cwd string, c
 			forced = true
 		}
 		UsageRecord("start", "target", args.Name, "kind", args.Kind, "backend", mux.Name(), "caller", coordinator,
-			"forced", forced, "role", strOrNone(args.Role), "generation", generation)
+			"forced", forced, "role", strOrNone(args.Role), "role_class", strOrNone(args.Class), "generation", generation)
 		return nil
 	})
 	if err != nil {
@@ -1760,6 +1760,9 @@ func ForwardStart(args *StartArgs) (int, error) {
 				command.Interface = max(command.Interface, HoldersInterface) // a target on 3 refuses it, never ignores them
 			}
 		}
+		if args.Role != "" { // a target on 5 refuses it before it reads it, never reads the class verbs wrong (#649)
+			command.Interface = max(command.Interface, ClassInterface)
+		}
 		if seat != nil { // a target on 4 refuses it before it reads it, never ignores the seat (#650)
 			route.Set(panelSeatKey, seat.Record())
 			command.Interface = max(command.Interface, PanelSeatInterface)
@@ -2041,31 +2044,53 @@ func ParentRoute() *jsonvalue.Object {
 		"generation", record.Value("generation")))
 }
 
-// forwardedClass is a forwarded start's role class: the one its envelope names (the coordinator's table resolved it),
-// else the built-in role's (an envelope from a binary before classes); an unknown role, a role name or class out of
-// shape, a role named like a harness (as ReadTable refuses it), or one an anchor refuses, is refused.
+// forwardedClass is a forwarded start's role class: the one its envelope names, typed (the coordinator's table
+// resolved it; since #649 every role-bearing start carries one, at ClassInterface). A role name out of shape or retired,
+// one named like a harness (as ReadTable refuses it), a missing or unknown class (the spelling before #649 included),
+// or one a protected role refuses, is refused: no class is ever guessed from the role's name.
 func forwardedClass(role, given any) (string, error) {
 	text, ok := role.(string)
 	class, named := given.(string)
-	if !named {
-		class = DefaultClasses[text]
-	}
 	_, harness := Access[text]
-	known := ok && RoleName.MatchString(text) && RetiredRoles[text] == "" && !harness &&
-		contains(RoleClasses, class) && (given == nil || named)
-	if known && (text == CoordinatorRole) != (class == ClassCoordinator) || known && text == ReviewRole &&
-		class != ClassReview || known && (text == AdvisorRole) != (class == ClassAdvise) {
-		known = false
-	}
+	bound, protected := BoundClasses[text]
+	known := ok && RoleName.MatchString(text) && RetiredRoles[text] == "" && !harness && named &&
+		contains(RoleClasses, class) && (!protected || class == bound)
 	if !known {
 		what := jsonvalue.Repr(role)
 		if given != nil {
 			what += " of class " + jsonvalue.Repr(given)
+		} else {
+			what += " without a class"
 		}
-		return "", Fail("the forwarded start names an unknown role %s (known: %s, or a role with a class: %s); nothing "+
-			"was started here", what, strings.Join(Roles, ", "), strings.Join(RoleClasses, ", "))
+		return "", Fail("the forwarded start names an unknown role %s (a role with a class: %s; %s)%s; nothing "+
+			"was started here", what, strings.Join(RoleClasses, ", "), boundNames(), legacyHint(given))
 	}
 	return class, nil
+}
+
+// boundNames are the protected roles with their class, as a refusal names them.
+func boundNames() string {
+	named := make([]string, len(Roles))
+	for index, role := range Roles {
+		named[index] = fmt.Sprintf("role %s is class %s", role, BoundClasses[role])
+	}
+	return strings.Join(named, ", ")
+}
+
+// legacyHint is what a refusal adds for a class spelled as before #649: which machine to sync.
+func legacyHint(given any) string {
+	if given != LegacyCoordinatorClass {
+		return ""
+	}
+	return fmt.Sprintf(": class %s is the spelling before #649 of %s, so the caller's lane is older than this one; sync "+
+		"the mux component there", jsonvalue.Quote(LegacyCoordinatorClass), ClassCoordinate)
+}
+
+// classWithoutRole is the refusal of a forwarded start carrying a class but no role (#649): a class comes only with its
+// role, and a roleless start's class is null.
+func classWithoutRole(given any) string {
+	return fmt.Sprintf("the forwarded start carries class %s without a role (a class comes only with its role; a "+
+		"roleless start's class is null)%s; nothing was started here", jsonvalue.Repr(given), legacyHint(given))
 }
 
 // ForwardedRoute is a forwarded start's route as the coordinator resolved it: its role label and chain entry for the
@@ -2081,6 +2106,9 @@ func ForwardedRoute(args *StartArgs, envelope *Envelope) error {
 	}
 	role := route.Value("role")
 	args.Class, args.About = "", ""
+	if role == nil && route.Value("role_class") != nil { // refused before anything in ForwardedMain too
+		return Fail("%s", classWithoutRole(route.Value("role_class")))
+	}
 	if role != nil {
 		class, err := forwardedClass(role, route.Value("role_class"))
 		if err != nil {

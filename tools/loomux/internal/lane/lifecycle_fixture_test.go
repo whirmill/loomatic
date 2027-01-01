@@ -25,15 +25,18 @@ type lifecycle struct {
 }
 
 const lifecycleRoutes = `[roles.writer]
+class = "write"
 kind = "claude"
 model = "claude-opus-5-5"
 effort = "high"
 
 [roles.review]
+class = "review"
 kind = "agy"
 model = "gemini-4-neon-high"
 
 [roles.ops]
+class = "read"
 kind = "pi"
 model = "openai-codex/gpt-6.2-sol"
 effort = "high"

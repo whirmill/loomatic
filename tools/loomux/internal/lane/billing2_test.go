@@ -17,7 +17,7 @@ import (
 func TestAnUnlistedMeteredFallbackEntryRefusesTheTableInEveryMode(t *testing.T) {
 	l := newLifecycle(t)
 	words := "needs a [[billing.listed]] with role review, provider openrouter, model openai/model-b"
-	legacy := "[roles.review]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n\n[roles.review.fallback]\n" +
+	legacy := "[roles.review]\nclass = \"review\"\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n\n[roles.review.fallback]\n" +
 		"kind = \"pi\"\nmodel = \"openrouter/openai/model-b\"\n"
 	for _, mode := range []string{"deny", "listed", "allow"} {
 		for _, text := range []string{billingChain(mode, billingListed, "agy gemini-4-neon-high", "pi openrouter/openai/model-b"),
@@ -29,7 +29,7 @@ func TestAnUnlistedMeteredFallbackEntryRefusesTheTableInEveryMode(t *testing.T) 
 	listed := billingListed + strings.ReplaceAll(strings.ReplaceAll(billingListed, "openrouter-alt", "openrouter"), "model-a", "model-b")
 	var done laneRun
 	for _, text := range []string{billingChain("listed", listed, "agy gemini-4-neon-high", "pi openrouter/openai/model-b"),
-		"[billing]\nmetered = \"listed\"\n" + listed + "\n" + legacy + "[roles.ops]\nkind = \"pi\"\nmodel = \"openai-codex/gpt-6.2-sol\"\n"} {
+		"[billing]\nmetered = \"listed\"\n" + listed + "\n" + legacy + "[roles.ops]\nclass = \"read\"\nkind = \"pi\"\nmodel = \"openai-codex/gpt-6.2-sol\"\n"} {
 		if done = l.billingStart("lane-ok", text, true, "--role", "ops"); done.code != 0 {
 			t.Fatal(done)
 		}

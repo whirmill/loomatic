@@ -335,7 +335,7 @@ func CoordinatorLane(lane string) (*SubLane, string) {
 		return nil, why
 	}
 	depth := record.Value("depth")
-	if RecordClass(record) != ClassCoordinator || record.Value("orchestrate") != true {
+	if RecordClass(record) != ClassCoordinate || record.Value("orchestrate") != true {
 		return nil, "it is not a coordinator lane"
 	}
 	number, ok := jsonvalue.Int(depth)

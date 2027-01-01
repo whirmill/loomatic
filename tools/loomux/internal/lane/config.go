@@ -222,25 +222,31 @@ const AsyncRefusal = "refused: this runs as `... &` inside a compound shell comm
 	"(LANE_ASYNC_OK=1 skips this check for a harness that ignores both " +
 	"signals itself.)"
 
-// Roles are the built-in role names: a table may route them with no class key (DefaultClasses), and without a table
-// they are the only roles; every other role is a [roles.<name>] of the machine's table with its class (#415).
-// RetiredRoles are names a table may no longer route, with the issue.
+// Roles are the built-in role names, the protected ones (#649): each is bound to its class (BoundClasses), at table
+// load and on the wire, one way (a role of another name may take any class). Without a table they are the only roles;
+// every other role is a [roles.<name>] of the machine's table with its class (#415), and every [roles.<name>],
+// theirs included, declares it. RetiredRoles are names a table may no longer route, with the issue.
 var (
-	Roles        = []string{"writer", "review", "ops", "coordinator", "advisor"}
+	Roles        = []string{"coordinator", "review", "advisor"}
 	RetiredRoles = map[string]string{"test-author": "#155", "harness-verify": "#155"}
 )
 
-// The role classes the code keys its behavior on (#415): a role is routing-table data, its class what it does.
+// The role classes the code keys its behavior on (#415), verbs since #649: a role is routing-table data, its class
+// what it does.
 const (
-	ClassCoordinator = "coordinator" // a coordinator lane: explicit-only start without a route, nesting
-	ClassWrite       = "write"       // writes in its worktree; its routes' vendors are what a review must cover
-	ClassRead        = "read"        // read-only work (ops)
-	ClassReview      = "review"      // a review: its chain only, named authors, their vendor skipped, coverage
-	ClassAdvise      = "advise"      // an advisor (#470): read-only, no authority, no review; explicit-only start, never placed
+	ClassCoordinate = "coordinate" // a coordinator lane: explicit-only start without a route, nesting
+	ClassWrite      = "write"      // writes in its worktree; its routes' vendors are what a review must cover
+	ClassRead       = "read"       // read-only work
+	ClassReview     = "review"     // a review: its chain only, named authors, their vendor skipped, coverage
+	ClassAdvise     = "advise"     // an advisor (#470): read-only, no authority, no review; explicit-only start, never placed
 )
 
-// The anchor role names (contracts, hooks and tests use them): role coordinator is class coordinator, the one role of
-// that class; role review, when present, is class review; role advisor is class advise, the one role of that class.
+// LegacyCoordinatorClass is class coordinate's spelling before #649: a table naming it is refused with the fix, a live
+// record naming it has no class, and only a report names it, as the legacy value it is (LegacyClass).
+const LegacyCoordinatorClass = "coordinator"
+
+// The protected role names (contracts, hooks and tests use them): role coordinator is class coordinate, role review
+// class review, role advisor class advise.
 const (
 	CoordinatorRole = "coordinator"
 	ReviewRole      = "review"
@@ -249,10 +255,10 @@ const (
 
 var (
 	// RoleClasses are the classes a role declares, `class = "<class>"`.
-	RoleClasses = []string{ClassCoordinator, ClassWrite, ClassRead, ClassReview, ClassAdvise}
-	// DefaultClasses are the built-in roles' classes: a table written before classes declares none.
-	DefaultClasses = map[string]string{"writer": ClassWrite, "review": ClassReview, "ops": ClassRead,
-		"coordinator": ClassCoordinator, "advisor": ClassAdvise}
+	RoleClasses = []string{ClassCoordinate, ClassWrite, ClassRead, ClassReview, ClassAdvise}
+	// BoundClasses are the protected roles' classes: what a role of that name must declare, and the class of one
+	// recorded without a role_class (a lane recorded before classes).
+	BoundClasses = map[string]string{CoordinatorRole: ClassCoordinate, ReviewRole: ClassReview, AdvisorRole: ClassAdvise}
 	// RoleName is a role's name.
 	RoleName = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 )
@@ -262,7 +268,7 @@ const RoleNamePattern = "[a-z][a-z0-9-]*"
 
 // ExplicitOnly is whether a role of class starts on explicit --kind, --model and --effort when the table does not
 // route it (a coordinator lane, an advisor lane): never on another role's route.
-func ExplicitOnly(class string) bool { return class == ClassCoordinator || class == ClassAdvise }
+func ExplicitOnly(class string) bool { return class == ClassCoordinate || class == ClassAdvise }
 
 // AdviseRecord is whether a start record is an advisor lane's (class advise).
 func AdviseRecord(record *jsonvalue.Object) bool { return RecordClass(record) == ClassAdvise }
@@ -287,17 +293,47 @@ const roleAboutMax = 300
 // runes, so that no text of it can add a field or a rule to a brief.
 func roleAbout(text string) string { return strings.TrimSpace(cut(oneLine(text), roleAboutMax)) }
 
-// RecordClass is a lane record's role class: its role_class, else its role's built-in class (a lane recorded before
-// classes); "" without a role or for an unknown one.
+// RecordClass is a live lane record's role class (#649: strict): its role_class when it is a class and its role may
+// take it, else, when it names none, its protected role's (a lane recorded before classes); "" for a record without a
+// role, with an unknown role and no class, or whose role_class is anything else (LegacyClass says which). Only what
+// it returns grants a class's behavior.
 func RecordClass(record *jsonvalue.Object) string {
+	class, _ := recordClass(record)
+	return class
+}
+
+// recordClass is RecordClass and the role_class it refused (nil when it refused none).
+func recordClass(record *jsonvalue.Object) (string, any) {
 	if record == nil {
+		return "", nil
+	}
+	role, hasRole := record.Value("role").(string)
+	given, named := record.Get("role_class")
+	if !named || given == nil {
+		return BoundClasses[role], nil
+	}
+	class, isText := given.(string)
+	bound, protected := BoundClasses[role]
+	if !isText || !contains(RoleClasses, class) || !hasRole || !RoleName.MatchString(role) ||
+		protected && class != bound {
+		return "", given
+	}
+	return class, nil
+}
+
+// LegacyClass is how a report names a live record's role_class that RecordClass refused: the legacy spelling of
+// coordinate (#649) told apart from any other value; "" when it refused none. It is reporting only and grants nothing.
+func LegacyClass(record *jsonvalue.Object) string {
+	_, refused := recordClass(record)
+	switch {
+	case refused == nil:
 		return ""
+	case refused == LegacyCoordinatorClass:
+		return fmt.Sprintf("role_class %s is the spelling before #649 of %s: it grants no class here (close the lane "+
+			"and start it again)", jsonvalue.Quote(LegacyCoordinatorClass), ClassCoordinate)
 	}
-	if class, ok := record.Value("role_class").(string); ok && contains(RoleClasses, class) {
-		return class
-	}
-	role, _ := record.Value("role").(string)
-	return DefaultClasses[role]
+	return fmt.Sprintf("role_class %s is no class of role %s: it grants no class here", jsonvalue.Repr(refused),
+		jsonvalue.Repr(record.Value("role")))
 }
 
 // MaxDepth is LANE_MAX_DEPTH, read at each start; ok false when it is not a whole number >= 0.
@@ -350,7 +386,7 @@ func PiExcludedTools(class string, ownerFacing bool) []string {
 	if class == ClassReview || class == ClassAdvise {
 		excluded = append(excluded, "edit")
 	}
-	if class != ClassCoordinator {
+	if class != ClassCoordinate {
 		excluded = append(excluded, "lane_wait")
 	}
 	return append(excluded, "worktrunk")
@@ -364,8 +400,8 @@ func PiExcludedTools(class string, ownerFacing bool) []string {
 // start and a pending start's resolution need it on both sides; `lane locate` and `lane clone`. 4 (#407): a start's
 // base bundle (BundleInterface) and the branch's holders on other machines (start.holders, HoldersInterface: its
 // target refuses a branch another machine holds), the placement probe and an env-files. 5 (#650): a start carrying a
-// panel seat (PanelSeatInterface).
-var ForwardInterface = func() int { return PanelSeatInterface }
+// panel seat (PanelSeatInterface). 6 (#649): a start carrying a role, whose class is a verb (ClassInterface).
+var ForwardInterface = func() int { return ClassInterface }
 
 // ForwardInterfaceFloor is the oldest interface a target still serves, for every command but a start: a machine one
 // version behind keeps answering for the lanes it already runs (docs/orchestration.md, Cutover).
@@ -398,6 +434,14 @@ const ProbeInterface = 4
 // its own interface and older), never ignores the seat, and a target on 5 refuses a seat sent at an older interface as
 // forged (no caller below 5 ever sends one).
 const PanelSeatInterface = 5
+
+// ClassInterface is the interface a start carrying a role (#649: start.role and its role_class, a verb) is sent at
+// and needs on both machines. A target below it would read class coordinate as unknown, or write the old spelling, so
+// it refuses the start before it reads the envelope (it serves its own interface and older); a target on it reads the
+// envelope and refuses a role sent at an older interface before anything is done (ForwardedMain), and a class without
+// a role at any interface. The caller never sends it again at an older one: a start
+// without a role keeps StartInterfaceFloor, and every other command its own floor.
+const ClassInterface = 6
 
 // startInterface is the interface a start carrying no base bundle, no holders and no seat, and the commands of
 // interface 3, are sent at.

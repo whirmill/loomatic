@@ -15,6 +15,7 @@ import (
 
 const aliasEngineTable = "[billing]\nmetered = \"deny\"\nmax_effort = \"high\"\n\n[billing.pi_aliases]\n" +
 	"openai-codex-luna = \"openai-codex\"\nopenai-codex-team = \"openai-codex\"\n\n" +
+	"[roles.ops]\nclass = \"read\"\n\n" +
 	"[[roles.ops.routes]]\nkind = \"pi\"\nmodel = \"openai-codex-luna/gpt-6-luna\"\neffort = \"high\"\n\n" +
 	"[[roles.ops.routes]]\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\n"
 
