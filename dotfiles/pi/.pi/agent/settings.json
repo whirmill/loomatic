@@ -2,6 +2,7 @@
   "defaultProvider": "google-ai-ultra",
   "defaultModel": "gemini-4-neon",
   "defaultThinkingLevel": "high",
+  "steeringMode": "all",
   "showHardwareCursor": true,
   "radiusIntroShown": true,
   "theme": "merino-dark",

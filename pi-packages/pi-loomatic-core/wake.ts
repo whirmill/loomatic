@@ -8,7 +8,12 @@
  */
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
-export interface Wake { customType: string; content: string; deliverAs: "steer" | "followUp" }
+export interface Wake {
+	customType: string;
+	content: string;
+	deliverAs: "steer" | "followUp";
+	details?: Record<string, unknown>;
+}
 
 export interface Waker {
 	deliver(wake: Wake): void;
@@ -26,7 +31,7 @@ export function createWaker(pi: ExtensionAPI): Waker {
 		const token = `${process.pid}.${Date.now()}.${++serial}`;
 		// Idle: the wake starts a run at once (or right after the settle) and is never queued.
 		if (!context || !context.isIdle()) pending.set(token, wake);
-		pi.sendMessage({ customType: wake.customType, content: wake.content, display: true, details: { wake: token } },
+		pi.sendMessage({ customType: wake.customType, content: wake.content, display: true, details: { ...(wake.details ?? {}), wake: token } },
 			{ triggerTurn: true, deliverAs: wake.deliverAs });
 	};
 	pi.on("message_end", (event, ctx) => {
