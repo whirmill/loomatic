@@ -2,8 +2,8 @@
 
 `pi-agy-acp` (#648, `pi-packages/pi-agy-acp`) lets Pi drive Antigravity through agy's Agent Client Protocol server,
 `agy acp --stdio`: a Pi session or lane on `--model agy-acp/<agy model id>` runs agy's agent loop, tools and login
-with Pi as the front end. It is the path to two harnesses only (Claude Code and Pi); `--kind agy` stays for every lane
-until the pilot below passes, and its retirement is a later change.
+with Pi as the front end. `--kind agy` stays supported beside it (owner, 2027-01-01: an adopter may prefer Antigravity's
+own CLI).
 
 It is Loomatic's first-party ACP client, which the owner decided is no API bridge
 ([principle 3](principles.md#3-root-sessions-only-rex-and-herdr-are-peers), 2026-12-31): the unmodified `agy` binary
@@ -129,7 +129,7 @@ agy-acp/<id>`):
   is agy's, `agy usage --json` for the route's agy model, and its group's limits are set on every agy and
   `agy-acp` route of that group in the table (the same agy and login: [orchestration](orchestration.md)).
 
-## Pilot (to be re-run)
+## Pilot
 
 The first pilot stopped on 2027-01-01 (agy 1.6.1, `gemini-4-neon-high`, #648): with Pi's whole system prompt appended,
 the provider answered `429 RESOURCE_EXHAUSTED` to every request, with quota available. Two probes that day, one-line
@@ -151,8 +151,8 @@ triggers it was not isolated. The owner then decided that agy gets only the sect
 prompt. The answers do not show that Google permits the setup; if the provider refuses these sections too, the route
 stays off: text is never reworded, and the client's identity never changed, to get past a refusal.
 
-No long or tool-using turn has run with these sections yet. No route uses `agy-acp` and `--kind agy` stays until the
-pilot, to be re-run, passes. Its plan, unchanged:
+The re-run with these sections passed (owner, 2027-01-01, #692): real review lanes on `agy-acp/gemini-4-neon-high`
+completed without a 429. Its plan:
 
 Two to three days of directed scenarios on both machines (Linux included), on review lanes on `agy-acp/*` compared with
 `--kind agy` on the same commits: long turns, cancellation and resume, a message during a turn, a resume more than 24 h
@@ -167,7 +167,7 @@ later, a guard denial on each machine. Open points it settles:
   not found"); agy's `--agent` allowlist (a static agent without subagent tools) is not used.
 - The login under the private dir on Linux (above).
 
-The pilot needs no change here; `--kind agy` is retired in a later change once it passes.
+`--kind agy` stays supported beside this client.
 
 ## Tests
 
