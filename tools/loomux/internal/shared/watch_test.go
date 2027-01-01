@@ -378,7 +378,9 @@ func TestWritesToASiblingInATargetsDirectoryNeverWakeTheWatcher(t *testing.T) {
 				}
 				appendText(sibling, "a chunk of output\n")
 				count++
-				time.Sleep(time.Millisecond)
+				// Yield, not sleep: a 1 ms sleep stretches far beyond 1 ms on a loaded runner (33 writes in 600 ms on
+				// macOS CI, #683), which starved the load this test needs; each append is a real open-write-close.
+				runtime.Gosched()
 			}
 		}()
 		began := time.Now()
