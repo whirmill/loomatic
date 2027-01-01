@@ -397,6 +397,23 @@ The lane authority guard's `lane-authority.ts` is retired (#167;
 The root notifier (`root-notify.ts`) runs the loomux binary, and sends nothing without it (#311: never the former
 Python notifier).
 
+### The system prompt of a lane
+
+In a delegated lane, loomatic-core's `lane-prompt.ts` (#690) sends Pi's system prompt without its `docs` section: the
+pointers to Pi's own README, documentation and examples, for work on Pi itself. Dropping it changed no answer in the #648
+probe and saves 546 (`openai-codex`) to 651 (Gemini) input tokens on a session's first request; later ones read most of
+it from the cache. Everything else is Pi's: preamble, tools, rules, project context, skills, Engram, model and cwd.
+
+- **Lanes only:** a root session, yours included, sends Pi's prompt unchanged. Every lane drops the section, an
+  owner-facing lane and an advisor too; a lane that works on Pi itself finds the documentation in the installed package
+  (`docs/`, `examples/`), or its brief names it.
+- **Per request:** Pi's `context_with_system` hook edits the request's copy. The session file still records the whole
+  prompt, so a session resumed outside a lane sends the section again. A `SYSTEM.md` cannot do this: a custom prompt
+  replaces the preamble and drops tools, rules and docs together.
+- **By name:** a Pi that renames the section would send it again. `installer/checks/check_pi_packages.mjs` runs the
+  extension on the pinned Pi's real prompt and fails then; `pi-packages/pi-loomatic-core/test/test_pi_lane_prompt.mjs`
+  tests it without Pi.
+
 ### The tools of a lane
 
 A delegated Pi lane carries only the tools it needs (#642): `lane start` runs Pi with `--no-mcp` (no server connects, no MCP
@@ -417,7 +434,8 @@ its class lacks). Root sessions are unchanged: a root keeps its servers and ever
 - **Only from `lane start`** (a resume and a reroute included): a `pi` typed by hand in a lane's pane has every tool.
 - **Saving** (Pi 1.12.0, the managed packages; tool schemas plus system prompt, without context files and skills, in
   bytes): a root 15,781; a writer, reader or plain lane 7,752 (-51%), a review lane 6,241 (-60%), an advisor 9,261
-  (-41%), a coordinator lane 9,859 (-38%), an owner-facing one 12,879 (-18%).
+  (-41%), a coordinator lane 9,859 (-38%), an owner-facing one 12,879 (-18%). Measured before the docs section above was
+  dropped: about 1.9 KB less in each lane since.
 
 In a delegated lane, loomatic-core's `lane-guard.ts` (#478) hands each `bash` or `job_run` call that names git or holds an `&` to
 the [lane guard](loomux.md#the-lane-guard) (`loomux --as=bg-guard pi`) and blocks it with the guard's reason: a
