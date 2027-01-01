@@ -170,8 +170,9 @@ for(const e of loader.getExtensions().extensions.filter(e=>e.handlers.has('conte
   const call=async env=>{
    for(const k of Object.keys(process.env))if(LANE.test(k))delete process.env[k];
    Object.assign(process.env,env);
-   try{return await handlers[0]({type:'context_with_system',messages:structuredClone(messages)},{cwd})}
-   finally{for(const k of Object.keys(process.env))if(LANE.test(k))delete process.env[k];Object.assign(process.env,saved)}
+   const given=structuredClone(messages);
+   try{return await handlers[0]({type:'context_with_system',messages:given},{cwd})}
+   finally{for(const k of Object.keys(process.env))if(LANE.test(k))delete process.env[k];Object.assign(process.env,saved);assert.deepEqual(given,messages,'lane-prompt never edits the event\'s own messages')}
   };
   assert.equal(await call({}),undefined,'lane-prompt leaves a root session\'s request to Pi');
   assert.deepEqual(await call({LOOMATIC_LANE:'verify-probe'}),{messages:[{...messages[0],sections:{preamble:'P',cwd:'<cwd>\n/w\n</cwd>'}},messages[1],messages[2]]},

@@ -61,7 +61,8 @@ test("in a lane the prompt loses its docs section and nothing else", async () =>
 });
 
 test("outside a lane the request is Pi's", async () => {
-	// The hook's own return, not its messages: an empty object or an edit in place would change Pi's request.
+	// The hook's own return, not its messages, and the event's messages unedited: Pi sends an in-place edit, and it may
+	// not treat an empty object as nothing in a later version.
 	const input = [head, ...talk];
 	const before = structuredClone(input);
 	assert.equal(await request(input, {}), undefined);
