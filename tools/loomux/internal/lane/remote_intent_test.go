@@ -290,10 +290,11 @@ func TestACleanupDropsOnlyTheIntentOfItsLaneBranchAndPathThere(t *testing.T) {
 		k.held(k.start("feat/x"), intentRetained)
 		release()
 		others := map[string]map[string]any{
-			"wr-k/00000000000000a1":  {"branch": "feat/x", "path": k.tree + "-other"}, // another path's (gone too)
-			"wr-k/00000000000000a2":  {"branch": "feat/other", "path": k.tree},        // another branch's
-			"wr-k/00000000000000a3":  {"branch": "feat/x"},                            // names no path
-			"other/00000000000000a4": {"branch": "feat/x", "path": k.tree},            // another lane's
+			"wr-k/00000000000000a1":  {"branch": "feat/x", "path": k.tree + "-other"},       // another path's (gone too)
+			"wr-k/00000000000000a2":  {"branch": "feat/other", "path": k.tree},              // another branch's
+			"wr-k/00000000000000a3":  {"branch": "feat/x"},                                  // names no path
+			"wr-k/00000000000000a6":  {"branch": "feat/x", "path": k.tree, "lane": "other"}, // its record names another lane
+			"other/00000000000000a4": {"branch": "feat/x", "path": k.tree},                  // another lane's
 		}
 		spelled := k.t.TempDir() + "/up"
 		os.Symlink(filepath.Dir(realpath(k.tree)), spelled)
@@ -310,7 +311,7 @@ func TestACleanupDropsOnlyTheIntentOfItsLaneBranchAndPathThere(t *testing.T) {
 			writeJSONFile(t, k.peerLanes+"/.checkouts/"+name+".json", record)
 		}
 		done := k.cleanup()
-		if done.code != 0 || exists(k.tree) || len(k.intentsThere("wr-k")) != 3 {
+		if done.code != 0 || exists(k.tree) || len(k.intentsThere("wr-k")) != 4 {
 			t.Fatal(done, k.intentsThere("wr-k"))
 		}
 		for name := range others {

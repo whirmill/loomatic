@@ -208,14 +208,16 @@ func reportedIntent(record *jsonvalue.Object, made string) *jsonvalue.Object {
 }
 
 // dropRemoved drops lane's intents here of branch in path, once a forwarded cleanup removed that worktree (#679) and
-// it is provably gone; any other intent (another path's, one naming none) stays for `lane cleanup` here.
+// it is provably gone; any other intent (another path's, one naming none, one whose record names another lane) stays
+// for `lane cleanup` here.
 func dropRemoved(lane, path, branch string) {
 	if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
 		return
 	}
 	for _, item := range laneIntents(lane) {
 		theirs := item.record.Str("path")
-		if theirs == "" || realpath(theirs) != realpath(path) || item.record.Str("branch") != branch {
+		if theirs == "" || realpath(theirs) != realpath(path) || item.record.Str("branch") != branch ||
+			item.record.Str("lane") != lane {
 			continue
 		}
 		if removeIntent(item) == "" {
