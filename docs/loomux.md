@@ -266,7 +266,7 @@ The commands around a lane on another machine (#407), the same on Rex and Herdr;
 |---|---|
 | `lane put <lane> <file> [--name N]` | copies a local file (at most 1 MB) into the lane's directory on its machine and prints that path |
 | `lane fetch <lane>` | brings the lane's branch into this machine's clone, fast-forward only ([results back](orchestration.md#results-back-and-left-behind-records)) |
-| `lane cleanup <lane>` | removes the worktree a closed lane left on another machine, only when nothing would be lost; the branch stays ([left-behind records](orchestration.md#results-back-and-left-behind-records)); first, reconciles this machine's retained-checkout intents of the lane (#651), `--drop-intent ID` drops one after a check |
+| `lane cleanup <lane>` | removes the worktree a closed lane, or a start that failed there (#679), left on another machine, only when nothing would be lost; the branch stays ([left-behind records](orchestration.md#results-back-and-left-behind-records)); first, reconciles this machine's retained-checkout intents of the lane (#651), `--drop-intent ID` drops one after a check |
 | `lane prune` | lists the left-behind records and never removes them ([lane directories](orchestration.md#lane-directories-and-prune)) |
 | `lane locate <origin> [--machine M]` | finds a repository's clone by its normalized origin ([clones](orchestration.md#ssh-clones-and-memory)) |
 | `lane clone <origin> --machine M` | makes the clone a saved machine lacks; `lane start` never clones ([clones](orchestration.md#ssh-clones-and-memory)) |

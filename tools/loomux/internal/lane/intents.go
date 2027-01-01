@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/whirmill/loomatic/internal/jsonvalue"
+	"github.com/whirmill/loomatic/tools/loomux/internal/shared"
 )
 
 // The intent's states: written before any checkout (or interrupted), and a checkout kept by a failed start.
@@ -167,6 +168,62 @@ func branchWorktree(repo, branch string) (string, bool) {
 		}
 	}
 	return "", true
+}
+
+// reportedIntent is a kept intent as a forwarded start's trailer carries it (#679): with its worktree, symlinks
+// resolved (its path, else made, the one this start made, else the one its repository lists for its branch), the
+// branch's commit and the repository's normalized origin, for its caller's left-behind record. No path for the primary
+// checkout, or one no primary checkout can be told of (`lane cleanup` never removes either), and for a worktree another
+// lane here works in, or may (held_by says which): that is no checkout this start left.
+func reportedIntent(record *jsonvalue.Object, made string) *jsonvalue.Object {
+	out := record.Copy()
+	repo, branch := record.Str("repo"), record.Str("branch")
+	path := orDefault(record.Str("path"), made)
+	if path == "" && repo != "" && branch != "" {
+		path, _ = branchWorktree(repo, branch)
+	}
+	where := repo
+	if path != "" {
+		path = realpath(path)
+		where = path
+		if primary := PrimaryCheckout(path); primary == "" || primary == path {
+			path = ""
+		}
+	}
+	if path != "" {
+		holder, err := laneIn(path, record.Str("lane"))
+		if err != nil {
+			holder = "a lane whose state cannot be told"
+		}
+		if holder != "" {
+			out.Set("held_by", holder)
+			path = ""
+		}
+	}
+	if path != "" && record.Str("path") != path { // so a cleanup forwarded here matches the intent by its path
+		noteIntent(record.Str("lane"), record.Str("start_id"), "", jsonvalue.NewObject("path", path))
+	}
+	return out.Set("path", strOrNone(path)).Set("commit", strOrNone(commitOf(where, "refs/heads/"+branch))).
+		Set("origin", strOrNone(shared.NormalizeRemote(GitOrigin(where))))
+}
+
+// dropRemoved drops lane's intents here of branch in path, once a forwarded cleanup removed that worktree (#679) and
+// it is provably gone; any other intent (another path's, one naming none, one whose record names another lane) stays
+// for `lane cleanup` here.
+func dropRemoved(lane, path, branch string) {
+	if _, err := os.Lstat(path); !errors.Is(err, fs.ErrNotExist) {
+		return
+	}
+	for _, item := range laneIntents(lane) {
+		theirs := item.record.Str("path")
+		if theirs == "" || realpath(theirs) != realpath(path) || item.record.Str("branch") != branch ||
+			item.record.Str("lane") != lane {
+			continue
+		}
+		if removeIntent(item) == "" {
+			fmt.Fprintf(stdout, "%s: resolved: its worktree is gone; dropped\n", intentText(item.record))
+		}
+	}
 }
 
 // reconcileIntents is `lane cleanup <lane>`'s pass over its intents here (#651): each one whose checkout is the live

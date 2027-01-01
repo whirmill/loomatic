@@ -1187,7 +1187,7 @@ func startHarness(args *StartArgs, record string, reservation int, cwd string, c
 			}
 			return up, Fail("worktree for %s: %s", args.WtBranch, why)
 		}
-		cwd = jsonvalue.Str(tree.Value("path"))
+		cwd = realpath(jsonvalue.Str(tree.Value("path"))) // one spelling wherever it is recorded or reported (#679)
 		treeMade = true
 		if intentWritten {
 			if _, _, err := noteIntent(args.Name, args.StartID, "", jsonvalue.NewObject("path", cwd, "action",
@@ -1669,6 +1669,7 @@ func ForwardStart(args *StartArgs) (int, error) {
 	var origins *jsonvalue.Object
 	var started *Answer // the answer whose records show this start's lane running there
 	var unconfirmed error
+	var kept *jsonvalue.Object // the checkout an attempt of this start kept there (#679), as its target last said it
 	// The caller's refusal table of a placed start (#650), on what its answers show: no answer (unconfirmed) never
 	// moves it; an attempt that touched anything there (touchedThere) keeps every later one of its walk there; a
 	// target that never ran it (NotRun: no SSH session, no `lane`, an older interface) moves it; a terminal refusal
@@ -1787,6 +1788,7 @@ func ForwardStart(args *StartArgs) (int, error) {
 			started = answer
 		}
 		touched = touched || touchedThere(answer, started != nil)
+		kept = laterIntent(kept, keptIntent(answer, args.WtBranch))
 		if answer.Trailer.Value("terminal") == true || answer.Refused() != "" {
 			terminal = true
 			return CheckAnswer{}, FailCode(max(min(answer.Code, 3), 1), "start on %s refused (exit %d): %s; nothing was "+
@@ -1840,6 +1842,15 @@ func ForwardStart(args *StartArgs) (int, error) {
 	if started == nil {
 		if unconfirmed != nil {
 			keepPending = true
+			// An earlier attempt kept a checkout, but this start may run there: no record yet. Its resolution writes it
+			// once the lane is proven absent there, never when it ran (#679).
+			if kept != nil {
+				if err := KeepPendingIntent(args.Name, nonce, kept); err != nil {
+					fmt.Fprintf(stderr, "%s: an attempt of its start left a checkout intent on %s, which its pending pointer "+
+						"could not note (%s): if no lane runs there, run %s cleanup %s on %s\n", args.Name, target.Label,
+						errText(err), Tool, args.Name, target.Label)
+				}
+			}
 			if walked == nil {
 				walked = unconfirmed
 			}
@@ -1847,6 +1858,12 @@ func ForwardStart(args *StartArgs) (int, error) {
 				"its branch, and no other start takes them; %s status resolves it once %s answers (the lane is kept "+
 				"if it started there, the pointer dropped if not)", strings.TrimSuffix(errText(walked), "."),
 				args.Name, target.Label, Tool, target.Label)
+		}
+		// Before the pending pointer goes: the worktree this start kept there keeps its branch held here (#679).
+		if kept != nil && !leaveKept(args.Name, nonce, jsonvalue.NewObject("machine", target.Label, "backend",
+			strOrNone(target.Backend), "target", strOrNone(target.SSHTarget), "branch", args.WtBranch, "origin",
+			strOrNone(args.Origin)), kept) {
+			keepPending = true
 		}
 		return 0, walked
 	}
@@ -1872,6 +1889,31 @@ func ForwardStart(args *StartArgs) (int, error) {
 		fmt.Fprintln(stdout, line)
 	}
 	return 0, nil
+}
+
+// leaveKept writes the left-behind record of the checkout the failed start nonce of lane kept (where: its machine,
+// branch and origin, as its pending pointer has them) and says so (#679). false when it could not be written: the
+// pending pointer, which then carries the intent, must stay, and its resolution writes the record (ResolvePending).
+func leaveKept(lane, nonce string, where, kept *jsonvalue.Object) bool {
+	label := where.Str("machine")
+	record, err := LeaveIntent(lane, where, kept)
+	if err != nil {
+		held := "holds the name and the branch"
+		if fault := KeepPendingIntent(lane, nonce, kept); fault != nil {
+			held = fmt.Sprintf("could not note it either (%s): %s cleanup %s on %s reports it", errText(fault), Tool, lane,
+				label)
+		}
+		fmt.Fprintf(stderr, "%s: its start kept the worktree %s on %s, but its left-behind record could not be written "+
+			"(%s): its pending pointer stays and %s\n", lane, kept.Str("path"), label, osErrorText(err), held)
+		return false
+	}
+	if record != nil {
+		fmt.Fprintf(stdout, "left behind by the failed start: %s; %s cleanup %s removes it there, losing nothing\n",
+			leftBehindText(record), Tool, lane)
+	} else {
+		fmt.Fprintf(stdout, "%s: its failed start left %s\n", lane, unrecordedText(lane, label, kept))
+	}
+	return true
 }
 
 // touchedThere is whether a forwarded start's answer shows it touched anything there (#650): its lane runs (started),
@@ -2176,7 +2218,11 @@ func resolveIntent(args *StartArgs, data *jsonvalue.Object, started, failed, fre
 	if Forwarded != nil && ForwardResult != nil {
 		state := any(nil)
 		if kept != nil {
-			state = kept
+			made := ""
+			if treeMade {
+				made = cwd
+			}
+			state = reportedIntent(kept, made)
 		} else if runs {
 			state = jsonvalue.NewObject("start_id", args.StartID, "state", intentLive)
 		}
