@@ -5,9 +5,10 @@
  * per agy step (display only: nothing runs twice, and no tool call ever reaches Pi). The agy session ID rides on the
  * assistant message's `responseId` (`agy-acp:<id>`), so a later turn, a restarted Pi or a resumed Pi session goes on
  * with `session/resume` in a new `agy acp` process; without one (the first turn, or a conversation begun on another
- * model) a new session starts with Pi's system prompt appended (`_meta.antigravity.systemPrompt.append`) and the
- * earlier transcript as text. Cancelling sends `session/cancel` and, when agy does not end the turn within the grace,
- * ends its process group; a turn with no update for the stall limit is cancelled the same way.
+ * model) a new session starts with the prompt sections agy can use appended (PROMPT_SECTIONS, never Pi's own:
+ * `_meta.antigravity.systemPrompt.append`) and the earlier transcript as text. Cancelling sends `session/cancel` and,
+ * when agy does not end the turn within the grace, ends its process group; a turn with no update for the stall limit is
+ * cancelled the same way.
  */
 import { AcpClient, AcpError, AUTH_REQUIRED, METHOD_NOT_FOUND, NOT_FOUND } from "./acp.ts";
 
@@ -20,6 +21,10 @@ export const RESPONSE_PREFIX = "agy-acp:";
 export const PENDING_PREFIX = "agy-acp-pending:";
 /** The ACP protocol version this client speaks. */
 export const PROTOCOL_VERSION = 1;
+/** The sections of Pi's system prompt agy gets: the context files and skills, Loomatic's memory, the model and the
+ * working directory (#648, owner decision 2027-01-01). Pi's own (preamble, tools, rules, docs) describe Pi's tools and
+ * documentation, which agy does not have. */
+export const PROMPT_SECTIONS: ReadonlySet<string> = new Set(["project_context", "skills", "engram_memory", "model", "cwd"]);
 /** How long a cancelled turn may take to end before agy's process group is ended. */
 export const CANCEL_GRACE_MS = 10_000;
 /** The default stall limit: no update from agy for this long cancels the turn (PI_AGY_ACP_STALL_S overrides). */
@@ -50,7 +55,8 @@ export type PermissionOutcome = { outcome: "selected"; optionId: string } | { ou
 
 export interface ProviderDeps {
 	createStream: () => EventSink;
-	systemPrompt: (messages: readonly any[]) => string | undefined;
+	/** The named sections of Pi's current system prompt, in Pi's order. */
+	promptSections: (messages: readonly any[]) => Readonly<Record<string, string | null>> | undefined;
 	env: NodeJS.ProcessEnv;
 	cwd: () => string;
 	/** The answer to a permission request the lane guard left to the normal flow. */
@@ -97,6 +103,13 @@ function textOf(content: unknown): string {
 	if (typeof content === "string") return content;
 	if (!Array.isArray(content)) return "";
 	return content.filter((block) => block?.type === "text").map((block) => block.text).join("\n");
+}
+
+/** What is appended to agy's system prompt: the PROMPT_SECTIONS, verbatim and in Pi's order. Any other section, known
+ * or not, is left out, and so is a prompt without sections (an extension's forced one). */
+export function promptAppend(sections: Readonly<Record<string, string | null>> | undefined): string {
+	return Object.entries(sections ?? {}).filter(([name, text]) => PROMPT_SECTIONS.has(name) && text)
+		.map(([, text]) => text).join("\n\n").trim();
 }
 
 /** The agy session an agy-acp assistant message names, and whether its turn's prompt reached agy (delivered). */
@@ -375,9 +388,9 @@ export class AgyAcpProvider {
 		}
 	}
 
-	/** The session meta: Pi's system prompt appended to agy's. */
+	/** The session meta: the prompt sections agy can use, appended to its system prompt. */
 	private meta(messages: readonly any[]): Record<string, unknown> | undefined {
-		const append = this.deps.systemPrompt(messages)?.trim();
+		const append = promptAppend(this.deps.promptSections(messages));
 		return append ? { antigravity: { systemPrompt: { append } } } : undefined;
 	}
 

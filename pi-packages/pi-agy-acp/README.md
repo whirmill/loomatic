@@ -14,8 +14,9 @@ login and the pilot: [docs/pi-agy-acp.md](../../docs/pi-agy-acp.md).
   `session/prompt`: agy's text and thinking stream into Pi, each agy step as a `› <kind>: <title>` line (display only:
   no tool call reaches Pi, nothing runs twice). The agy session ID is the assistant message's `responseId`
   (`agy-acp:<id>`), so a later turn, a restarted Pi or a resumed Pi session goes on with `session/resume`; the first
-  turn (or a conversation begun on another model) opens `session/new` with Pi's system prompt appended
-  (`_meta.antigravity.systemPrompt.append`) and the earlier transcript as text; after a switch to another model and
+  turn (or a conversation begun on another model) opens `session/new` with the sections of Pi's system prompt that agy can use appended
+  (`_meta.antigravity.systemPrompt.append`, sent again at each `session/resume`: `project_context`, `skills`, `model`, `cwd` and `engram_memory`, never
+  Pi's own preamble, tools, rules and docs, nor any other section) and the earlier transcript as text; after a switch to another model and
   back, that model's answers, tool calls and results go first, in order, as text (never run again). A session agy no
   longer has starts a new one with the transcript, said in the turn; another resume error fails the turn. Cancelling
   sends `session/cancel`, and ends agy's process group when the turn has not ended 10 s later; a turn with no update
