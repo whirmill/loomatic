@@ -23,25 +23,26 @@ const (
 	codexReview   = "[[roles.review.routes]]\nkind = \"codex\"\nmodel = \"gpt-6.2-sol\"\n\n"
 	meteredReview = "[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"openrouter-alt/openai/model-a\"\n\n"
 	fallbackTable = "[billing]\nmetered = \"listed\"\n\n[[billing.listed]]\nrole = \"review\"\nprovider = " +
-		"\"openrouter-alt\"\nmodel = \"openai/model-a\"\n\n[roles.writer]\nkind = \"claude\"\nmodel = " +
-		"\"claude-opus-5-5\"\n\n"
+		"\"openrouter-alt\"\nmodel = \"openai/model-a\"\n\n[roles.writer]\nclass = \"write\"\nkind = \"claude\"\nmodel = " +
+		"\"claude-opus-5-5\"\n\n[roles.review]\nclass = \"review\"\n\n"
 	sameVendorNote = "same-vendor fallback: no cross-vendor subscription route available"
 )
 
 func TestTheSameVendorFallbackFlagIsAReviewSubscriptionEntrysBooleanOnly(t *testing.T) {
 	r := newRoutingTables(t)
 	for _, test := range [][2]string{
-		{"[[roles.ops.routes]]\nkind = \"claude\"\nmodel = \"claude-fable-5-2\"\nsame_vendor_fallback = true\n",
+		{"[roles.ops]\nclass = \"read\"\n\n[[roles.ops.routes]]\nkind = \"claude\"\nmodel = \"claude-fable-5-2\"\nsame_vendor_fallback = true\n",
 			"[roles.ops.routes] entry 1 (claude / claude-fable-5-2): same_vendor_fallback is a review-class role's " +
 				"key only (role ops is of class read)"},
-		{"[roles.writer]\nkind = \"codex\"\n\n" + strings.Replace(fableFallback, "true", "\"yes\"", 1) + codexReview,
+		{"[roles.writer]\nclass = \"write\"\nkind = \"codex\"\n\n[roles.review]\nclass = \"review\"\n\n" +
+			strings.Replace(fableFallback, "true", "\"yes\"", 1) + codexReview,
 			"[roles.review.routes] entry 1: same_vendor_fallback must be true or false, not 'yes'"},
 		{fallbackTable + geminiReview + "[[roles.review.routes]]\nkind = \"pi\"\nmodel = " +
 			"\"openrouter-alt/anthropic/claude-fable-5-2\"\nsame_vendor_fallback = true\n\n[[billing.listed]]\nrole = " +
 			"\"review\"\nprovider = \"openrouter-alt\"\nmodel = \"anthropic/claude-fable-5-2\"\n",
 			"same_vendor_fallback is refused on a metered entry"},
 		// The flag is a chain entry's: a one-route role has no fallback to defer.
-		{"[roles.review]\nkind = \"claude\"\nmodel = \"claude-fable-5-2\"\nsame_vendor_fallback = true\n",
+		{"[roles.review]\nclass = \"review\"\nkind = \"claude\"\nmodel = \"claude-fable-5-2\"\nsame_vendor_fallback = true\n",
 			"unknown key(s) same_vendor_fallback"},
 		// A metered entry still goes last: a flagged entry after it is a subscription entry after a metered one.
 		{fallbackTable + geminiReview + meteredReview + fableFallback, "before the subscription entry 3"},
@@ -67,7 +68,8 @@ func TestTheSameVendorFallbackFlagIsAReviewSubscriptionEntrysBooleanOnly(t *test
 // The coverage check is unchanged: a flagged entry of the writer's vendor never covers it.
 func TestAFlaggedSameVendorEntryNeverCoversItsVendor(t *testing.T) {
 	r := newRoutingTables(t)
-	if _, err := LoadTable(r.table("[roles.writer]\nkind = \"claude\"\n\n" + fableFallback)); err == nil ||
+	if _, err := LoadTable(r.table("[roles.writer]\nclass = \"write\"\nkind = \"claude\"\n\n[roles.review]\nclass = " +
+		"\"review\"\n\n" + fableFallback)); err == nil ||
 		!strings.Contains(errText(err), "vendor anthropic (role writer's route 1, claude) is not covered") {
 		t.Fatal(err)
 	}
@@ -291,7 +293,8 @@ func TestRerouteFromTheLastRouteWalksBackToTheFlaggedOneOnHerdr(t *testing.T) {
 func TestTheFlaggedRouteIsTakenAsTheFallbackOnRex(t *testing.T) {
 	f := newRexFixture(t)
 	config := f.tmp + "/config"
-	seed(t, config, map[string]string{"loomux/routing.toml": "[roles.writer]\nkind = \"claude\"\n\n" + fableFallback +
+	seed(t, config, map[string]string{"loomux/routing.toml": "[roles.writer]\nclass = \"write\"\nkind = \"claude\"\n\n" +
+		"[roles.review]\nclass = \"review\"\n\n" + fableFallback +
 		"[[roles.review.routes]]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n\n" + codexReview})
 	for _, key := range []string{"agy/gemini-4-neon-high", "codex/gpt-6.2-sol"} {
 		if done := f.lane([]string{"quota", "mark", key, "--hours", "1"}, "XDG_CONFIG_HOME="+config); done.code != 0 {
@@ -332,7 +335,7 @@ func TestAForwardedSameVendorRouteIsAcceptedOnlyAsTheCoordinatorsFallbackOnHerdr
 		return out
 	}
 	review := func(routed any, explicit []any, taken map[string]any) map[string]any {
-		return map[string]any{"role": "review", "routed": routed, "explicit": explicit, "authors": []any{"anthropic"},
+		return map[string]any{"role": "review", "role_class": "review", "routed": routed, "explicit": explicit, "authors": []any{"anthropic"},
 			"taken": taken}
 	}
 	refused := "the forwarded review start of fix-x: model claude-fable-5-2 is of the authors' vendor anthropic"
@@ -440,7 +443,7 @@ func TestAForwardedSameVendorFallbackIsNeverResumedNorMeteredOnHerdr(t *testing.
 	f := newForward(t)
 	os.MkdirAll(f.base+"/peer-config/loomux", 0o755)
 	os.WriteFile(f.base+"/peer-config/loomux/routing.toml", []byte(peerRoutes+"\n[billing]\nmetered = \"allow\"\n"), 0o644)
-	start := map[string]any{"role": "review", "routed": true, "explicit": []any{}, "authors": []any{"anthropic"},
+	start := map[string]any{"role": "review", "role_class": "review", "routed": true, "explicit": []any{}, "authors": []any{"anthropic"},
 		"taken": map[string]any{"index": 1, "of": 3, "skipped": []any{}, "same_vendor_fallback": true, "note": sameVendorNote}}
 	for _, test := range []struct{ argv []string }{
 		{[]string{"start", "fix-x", "--kind", "claude", "--model", "claude-fable-5-2", "--resume", "sess-1", "--cwd",
@@ -486,7 +489,7 @@ func TestRecoveryNamesTheDeferredFallbackItWalksBackToOnHerdr(t *testing.T) {
 func TestTheSameVendorFallbackKeyIsRefusedFalseToo(t *testing.T) {
 	r := newRoutingTables(t)
 	for _, test := range [][2]string{
-		{"[[roles.ops.routes]]\nkind = \"claude\"\nmodel = \"claude-fable-5-2\"\nsame_vendor_fallback = false\n",
+		{"[roles.ops]\nclass = \"read\"\n\n[[roles.ops.routes]]\nkind = \"claude\"\nmodel = \"claude-fable-5-2\"\nsame_vendor_fallback = false\n",
 			"[roles.ops.routes] entry 1 (claude / claude-fable-5-2): same_vendor_fallback is a review-class role's " +
 				"key only (role ops is of class read)"},
 		{fallbackTable + geminiReview + "[[roles.review.routes]]\nkind = \"pi\"\nmodel = " +

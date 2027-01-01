@@ -244,7 +244,7 @@ func TestExplicitFlagsWinOverTheRole(t *testing.T) {
 
 func TestRoleRefusalsCreateNothing(t *testing.T) {
 	l := newLifecycle(t)
-	writer := "[roles.writer]\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\n"
+	writer := "[roles.writer]\nclass = \"write\"\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\n"
 	for _, test := range []struct {
 		text    string
 		present bool
@@ -252,18 +252,19 @@ func TestRoleRefusalsCreateNothing(t *testing.T) {
 		words   string
 	}{
 		{lifecycleRoutes, true, []string{"--role", "reviewer"}, "unknown role 'reviewer': "},
-		{"", false, []string{"--role", "writer"}, "--role needs a routing table"},
+		{"", false, []string{"--role", "review", "--author", "other"}, "--role needs a routing table"},
+		{"", false, []string{"--role", "writer"}, "unknown role 'writer': without a routing table"},
 		{writer, true, []string{"--role", "ops"}, "declares no [roles.ops] (declared roles: writer (write);"},
 		{writer + "effort = \"xhigh\"\n", true, []string{"--role", "writer"}, "effort xhigh is refused"},
 		{writer + "effort = \"max\"\n", true, []string{"--role", "writer"}, "effort max is refused"},
 		{writer + "fallback = \"sonnet\"\n", true, []string{"--role", "writer"}, "[roles.writer.fallback] must be a table"},
 		{"[[roles.writer]]\nkind = \"claude\"\n", true, []string{"--role", "writer"}, "[roles.writer] must be a table"},
 		{writer + "alternative = \"sonnet\"\n", true, []string{"--role", "writer"}, "unknown key(s) alternative"},
-		{"[roles.writer]\nkind = \"claude\"\nmodel = [\"claude-opus-5-5\", \"sonnet\"]\n", true, []string{"--role", "writer"},
+		{"[roles.writer]\nclass = \"write\"\nkind = \"claude\"\nmodel = [\"claude-opus-5-5\", \"sonnet\"]\n", true, []string{"--role", "writer"},
 			"model must be a non-empty string (one value, never a list)"},
-		{"[roles.writer]\nmodel = \"opus\"\n", true, []string{"--role", "writer"}, "kind is required"},
-		{"[roles.writer]\nkind = \"gemini\"\n", true, []string{"--role", "writer"}, "unknown kind gemini"},
-		{"[roles.review]\nkind = \"pi\"\n", true, []string{"--role", "review", "--author", "other"}, "a pi route needs a model"},
+		{"[roles.writer]\nclass = \"write\"\nmodel = \"opus\"\n", true, []string{"--role", "writer"}, "kind is required"},
+		{"[roles.writer]\nclass = \"write\"\nkind = \"gemini\"\n", true, []string{"--role", "writer"}, "unknown kind gemini"},
+		{"[roles.review]\nclass = \"review\"\nkind = \"pi\"\n", true, []string{"--role", "review", "--author", "other"}, "a pi route needs a model"},
 		{writer + "[roles.lead]\nkind = \"claude\"\n", true, []string{"--role", "writer"}, "[roles.lead]: role lead has no class"},
 		{"fallback = true\n" + writer, true, []string{"--role", "writer"}, "unknown top-level key(s) fallback"},
 		{"[roles.writer\n", true, []string{"--role", "writer"}, "unreadable routing table"},
@@ -280,7 +281,7 @@ func TestRoleRefusalsCreateNothing(t *testing.T) {
 
 func TestARetiredRoleSectionIsRefusedNamingIt(t *testing.T) {
 	l := newLifecycle(t)
-	writer := "[roles.writer]\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\n"
+	writer := "[roles.writer]\nclass = \"write\"\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\n"
 	for _, test := range [][2]string{{"test-author", "[roles.test-author]\nkind = \"codex\"\n"},
 		{"test-author", "[[roles.test-author]]\nkind = \"codex\"\n"},
 		{"harness-verify", "[roles.harness-verify]\nkind = \"pi\"\nmodel = \"p/m\"\n"}} {
@@ -294,7 +295,7 @@ func TestARetiredRoleSectionIsRefusedNamingIt(t *testing.T) {
 
 func TestTheMissingTableRefusalNamesTheExampleWhereTheCheckoutHoldsIt(t *testing.T) {
 	l := newLifecycle(t)
-	done := l.start("lane-z", []string{"--role", "writer", "--cwd", l.cwd}, l.routing("", false))
+	done := l.start("lane-z", []string{"--role", "review", "--author", "other", "--cwd", l.cwd}, l.routing("", false))
 	if _, err := os.Stat(gokit.RepoPath(t, "tools/loomux/routing.example.toml")); done.code == 0 || err != nil ||
 		!strings.Contains(done.stderr, "copy tools/loomux/routing.example.toml from the Loomatic repository") ||
 		RoutingExample != "tools/loomux/routing.example.toml" {
@@ -310,7 +311,7 @@ func TestTheExampleRoutingTableIsValidAndNeutral(t *testing.T) {
 	}
 	roles := append([]string{}, chains.Order...)
 	sort.Strings(roles)
-	want := append([]string{"patch", "dev", "deep"}, Roles...)
+	want := append([]string{"patch", "dev", "deep", "writer", "ops"}, Roles...) // writer and ops: no built-ins since #649
 	sort.Strings(want)
 	if !reflect.DeepEqual(roles, want) {
 		t.Errorf("roles %v", roles)
@@ -360,7 +361,7 @@ func TestTheExampleRoutingTableIsValidAndNeutral(t *testing.T) {
 		}
 	}
 	single := "[roles.review]   # read-only reviews: a subscription route of another vendor than the writer's and " +
-		"coordinator's\nkind = \"claude\"\nmodel = \"claude-<model>\"   # set your model: a review route names a model of " +
+		"coordinator's\nclass = \"review\"\nkind = \"claude\"\nmodel = \"claude-<model>\"   # set your model: a review route names a model of " +
 		"a known family\neffort = \"high\"\n"
 	chainBlock := "# [[roles.review.routes]]\n# kind = \"claude\"\n# model = \"claude-<model>\"\n#\n" +
 		"# [[roles.review.routes]]\n# kind = \"agy\"\n# model = \"gemini-<model>\"\n"
@@ -372,7 +373,7 @@ func TestTheExampleRoutingTableIsValidAndNeutral(t *testing.T) {
 		uncommented = append(uncommented, line[min(2, len(line)):])
 	}
 	table := t.TempDir() + "/routing.toml"
-	os.WriteFile(table, []byte(strings.Replace(strings.Replace(raw, single, "", 1), chainBlock,
+	os.WriteFile(table, []byte(strings.Replace(strings.Replace(raw, single, "[roles.review]\nclass = \"review\"\n", 1), chainBlock,
 		strings.Join(uncommented, "\n")+"\n", 1)), 0o644)
 	loaded, err := LoadTable(table)
 	if err != nil {

@@ -17,13 +17,13 @@ import (
 
 const billingListed = "\n[[billing.listed]]\nrole = \"review\"\nprovider = \"openrouter-alt\"\nmodel = \"openai/model-a\"\n"
 
-const billingRoutes = "[roles.review]\nkind = \"pi\"\nmodel = \"openrouter-alt/openai/model-a\"\neffort = \"high\"\n\n" +
-	"[roles.ops]\nkind = \"pi\"\nmodel = \"openai-codex/gpt-6.2-sol\"\neffort = \"medium\"\n"
+const billingRoutes = "[roles.review]\nclass = \"review\"\nkind = \"pi\"\nmodel = \"openrouter-alt/openai/model-a\"\neffort = \"high\"\n\n" +
+	"[roles.ops]\nclass = \"read\"\nkind = \"pi\"\nmodel = \"openai-codex/gpt-6.2-sol\"\neffort = \"medium\"\n"
 
 // billingOthers is billingRoutes without its review route, with a writer: a metered-only review chain covers no
 // writer or coordinator vendor, so a table holding both is refused (#415).
-const billingOthers = "[roles.ops]\nkind = \"pi\"\nmodel = \"openai-codex/gpt-6.2-sol\"\neffort = \"medium\"\n\n" +
-	"[roles.writer]\nkind = \"claude\"\neffort = \"high\"\n"
+const billingOthers = "[roles.ops]\nclass = \"read\"\nkind = \"pi\"\nmodel = \"openai-codex/gpt-6.2-sol\"\neffort = \"medium\"\n\n" +
+	"[roles.writer]\nclass = \"write\"\nkind = \"claude\"\neffort = \"high\"\n"
 
 func billingTable(metered, extra, routes string) string {
 	billing := ""
@@ -81,7 +81,7 @@ func TestEachMeteredModeOnAnApprovedAndAnUnapprovedRoute(t *testing.T) {
 func TestTheListedReviewRoutePassesAndItsVariantsAreRefused(t *testing.T) {
 	l := newLifecycle(t)
 	listed := billingTable("listed", billingListed, billingRoutes)
-	coordinator := billingTable("listed", billingListed, billingOthers+"\n[roles.coordinator]\nkind = \"pi\"\nmodel = \"openrouter-alt/openai/model-a\"\n")
+	coordinator := billingTable("listed", billingListed, billingOthers+"\n[roles.coordinator]\nclass = \"coordinate\"\nkind = \"pi\"\nmodel = \"openrouter-alt/openai/model-a\"\n")
 	done := l.billingStart("rev-a", listed, true, "--role", "review", "--author", "other")
 	record := l.record("rev-a")
 	if done.code != 0 || !strings.Contains(fileText(l.calls), "pi auth check --model openrouter-alt/openai/model-a --json --no-refresh") ||
@@ -129,7 +129,7 @@ func TestMaxEffortDefaultsToHighAndARaisedValueAllowsMore(t *testing.T) {
 	for _, role := range []string{"writer", "ops"} {
 		l.refusedBefore(t, l.billingStart("lane-z", billingOthers, true, "--role", role, "--effort", ""), "unknown effort  (known: ", "lane-z")
 	}
-	raised := "[billing]\nmax_effort = \"xhigh\"\n" + billingOthers + "\n[roles.coordinator]\nkind = \"claude\"\neffort = \"xhigh\"\n"
+	raised := "[billing]\nmax_effort = \"xhigh\"\n" + billingOthers + "\n[roles.coordinator]\nclass = \"coordinate\"\nkind = \"claude\"\neffort = \"xhigh\"\n"
 	for _, test := range []struct {
 		name  string
 		flags []string
@@ -141,7 +141,7 @@ func TestMaxEffortDefaultsToHighAndARaisedValueAllowsMore(t *testing.T) {
 	}
 	l.refusedBefore(t, l.billingStart("lane-z", raised, true, "--kind", "claude", "--effort", "max"),
 		"effort max is above max_effort xhigh", "lane-z")
-	l.refusedBefore(t, l.billingStart("lane-z", "[roles.writer]\nkind = \"claude\"\neffort = \"xhigh\"\n", true, "--role", "writer"),
+	l.refusedBefore(t, l.billingStart("lane-z", "[roles.writer]\nclass = \"write\"\nkind = \"claude\"\neffort = \"xhigh\"\n", true, "--role", "writer"),
 		"effort xhigh is refused: above max_effort high", "lane-z")
 }
 
@@ -157,12 +157,12 @@ func TestAnAmbiguousOrUnresolvablePiRouteIsAlwaysRefused(t *testing.T) {
 	}
 }
 
-const reviewChain = "[[roles.review.routes]]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n\n[[roles.review.routes]]\n" +
+const reviewChain = "[roles.review]\nclass = \"review\"\n\n[[roles.review.routes]]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n\n[[roles.review.routes]]\n" +
 	"kind = \"pi\"\nmodel = \"google-ai-ultra/gemini-4-neon:xhigh\"\n"
 
 func TestAChainEntryPassesTheSameValidator(t *testing.T) {
 	l := newLifecycle(t)
-	legacy := "[roles.review]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n\n[roles.review.fallback]\n" +
+	legacy := "[roles.review]\nclass = \"review\"\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n\n[roles.review.fallback]\n" +
 		"kind = \"pi\"\nmodel = \"google-ai-ultra/gemini-4-neon:xhigh\"\n"
 	for _, text := range []string{reviewChain, legacy} {
 		l.refusedBefore(t, l.billingStart("lane-z", text, true, "--role", "review", "--author", "other", "--route", "2"),
@@ -177,13 +177,13 @@ func TestAChainEntryPassesTheSameValidator(t *testing.T) {
 
 // billingChain is a table whose review role is a chain of entries ("kind model"), the ops route beside it.
 func billingChain(mode, listed string, entries ...string) string {
-	routes := ""
+	routes := "[roles.review]\nclass = \"review\"\n\n"
 	for _, entry := range entries {
 		kind, model, _ := strings.Cut(entry, " ")
 		routes += "[[roles.review.routes]]\nkind = \"" + kind + "\"\nmodel = \"" + model + "\"\n\n"
 	}
 	return "[billing]\nmetered = \"" + mode + "\"\n" + listed + "\n" + routes +
-		"[roles.ops]\nkind = \"pi\"\nmodel = \"openai-codex/gpt-6.2-sol\"\neffort = \"medium\"\n"
+		"[roles.ops]\nclass = \"read\"\nkind = \"pi\"\nmodel = \"openai-codex/gpt-6.2-sol\"\neffort = \"medium\"\n"
 }
 
 func TestAListedMeteredEntryIsTakenByTheWalkAndReportedWithItsBilling(t *testing.T) {

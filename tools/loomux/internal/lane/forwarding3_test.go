@@ -297,8 +297,8 @@ func TestAMarkerRemovedOrWrittenWhileItIsReadIsNeverAnUnreadableOne(t *testing.T
 }
 
 const (
-	peerRoutes     = "[roles.review]\nkind = \"claude\"\nmodel = \"claude-other\"\n"
-	fallbackRoutes = "[[roles.review.routes]]\nkind = \"claude\"\nmodel = \"claude-a\"\n\n[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"openai-codex/gpt-x\"\n\n"
+	peerRoutes     = "[roles.review]\nclass = \"review\"\nkind = \"claude\"\nmodel = \"claude-other\"\n"
+	fallbackRoutes = "[roles.review]\nclass = \"review\"\n\n[[roles.review.routes]]\nkind = \"claude\"\nmodel = \"claude-a\"\n\n[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"openai-codex/gpt-x\"\n\n"
 )
 
 func (f *forward) roleTable(here string) {

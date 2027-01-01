@@ -219,7 +219,7 @@ func TestAnAdvisorLanesStatusListsItsCoordinatorsLanes(t *testing.T) {
 		os.WriteFile(result, []byte("done\nRESULT: done\n"), 0o644)
 		subPane := e.lane("sub-c", "working")
 		e.updateStart("sub-c", func(data *jsonvalue.Object) {
-			data.Set("role", "coordinator").Set("role_class", "coordinator").Set("orchestrate", true)
+			data.Set("role", "coordinator").Set("role_class", "coordinate").Set("orchestrate", true)
 		})
 		e.lane("lane-d", "idle")
 		e.updateStart("lane-d", func(data *jsonvalue.Object) { data.Set("coordinator", subPane).Set("parent", "sub-c").Set("depth", 2) })

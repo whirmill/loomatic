@@ -54,12 +54,13 @@ func TestTheRouteSummaryGroupsTheRolesByClass(t *testing.T) {
 			want, refusal := "", ""
 			switch args[1] {
 			case "--summary":
-				want = "no routing table (" + path + " does not exist): no write tiers configured\ncoordinator:\n  " +
-					anchorLine("coordinator", "coordinator") + "advise:\n  " + anchorLine("advisor", "advise")
+				want = "no routing table (" + path + " does not exist): no write tiers configured\ncoordinate:\n  " +
+					anchorLine("coordinator", "coordinate") + "advise:\n  " + anchorLine("advisor", "advise")
 			case "coordinator":
-				want = anchorLine("coordinator", "coordinator")
-			case "writer":
-				refusal = "no routing table on this machine to show"
+				want = anchorLine("coordinator", "coordinate")
+			case "writer": // no built-in role since #649
+				refusal = "unknown role 'writer': without a routing table (" + path + " does not exist) the roles are " +
+					"the built-in coordinator, review, advisor"
 			default:
 				refusal = "unknown role 'ghost': without a routing table"
 			}
@@ -69,7 +70,7 @@ func TestTheRouteSummaryGroupsTheRolesByClass(t *testing.T) {
 		}
 		e.routing(tierTable)
 		code, out, errs := e.run("route", "--summary")
-		if want := "roles in " + path + ":\ncoordinator:\n  " + anchorLine("coordinator", "coordinator") +
+		if want := "roles in " + path + ":\ncoordinate:\n  " + anchorLine("coordinator", "coordinate") +
 			"write:\n  patch (write): LIGHT — bounded edits\n  dev (write): DEFAULT — features and fixes\n  plain (write)\n" +
 			"review:\n  audit (review): security audits\nadvise:\n  " + anchorLine("advisor", "advise"); code != 0 || out != want {
 			t.Errorf("%d %q %s\nwant %q", code, out, errs, want)
@@ -91,7 +92,7 @@ func TestTheRouteSummaryGroupsTheRolesByClass(t *testing.T) {
 			t.Errorf("%d %q %s", code, out, errs)
 		}
 		// A declared anchor is a role as any other: no explicit-only line.
-		e.routing(tierTable + "\n[roles.advisor]\nabout = \"advises\"\nkind = \"claude\"\n")
+		e.routing(tierTable + "\n[roles.advisor]\nclass = \"advise\"\nabout = \"advises\"\nkind = \"claude\"\n")
 		if _, out, _ := e.run("route", "--summary"); !strings.HasSuffix(out, "\nadvise:\n  advisor (advise): advises\n") {
 			t.Errorf("%q", out)
 		}
@@ -131,10 +132,10 @@ func TestARoleTheTableDoesNotDeclareIsRefusedNamingTheDeclaredOnes(t *testing.T)
 		if code, out, errs := e.start(checks, "adv-a", advisorFlags...); code != 0 {
 			t.Errorf("%d %s %s", code, out, errs)
 		}
-		// Without a table, today's refusal.
+		// Without a table, a role that is not built in (writer, since #649) is unknown.
 		os.Remove(e.base + "/config/loomux/routing.toml")
 		if code, out, errs := e.start(checks, "lane-z", "--role", "writer"); code == 0 || !strings.Contains(errs,
-			"--role needs a routing table") || e.startRecord("lane-z") != nil || len(e.calls("open_lane", "start_agent")) != 0 {
+			"unknown role 'writer': without a routing table") || e.startRecord("lane-z") != nil || len(e.calls("open_lane", "start_agent")) != 0 {
 			t.Errorf("%d %s %s", code, out, errs)
 		}
 	})
@@ -247,15 +248,16 @@ func TestAForwardedStartCarriesItsCallersAbout(t *testing.T) {
 				f.peerConfig()); done.code != 0 {
 				t.Fatal(done)
 			}
-			// The about is additive: the start still goes at a start's floor, so a target of any interface served takes it.
+			// The about is additive: the start goes at ClassInterface, as every start carrying a role does (#649), and no
+			// higher for its about.
 			var at []string
 			for _, argv := range f.sshArgvs() {
 				if _, after, ok := strings.Cut(strings.Join(argv, " "), "forwarded --interface "); ok {
 					at = append(at, regexp.MustCompile(`^\d+`).FindString(after))
 				}
 			}
-			if strings.Join(at, ",") != strconv.Itoa(StartInterfaceFloor) {
-				t.Errorf("forwarded at interfaces %v, not once at the floor of a start, %d", at, StartInterfaceFloor)
+			if strings.Join(at, ",") != strconv.Itoa(ClassInterface) {
+				t.Errorf("forwarded at interfaces %v, not once at a role start's interface, %d", at, ClassInterface)
 			}
 			if text := f.peerBrief(); !strings.Contains(text, "\n- Role: dev (write)\n"+test.want+"- Working directory: ") {
 				t.Fatal(text)
@@ -359,8 +361,8 @@ func TestTheDocumentedTallyKeepsPlacementsAndExecutionsApart(t *testing.T) {
 func TestAPanelSeatsBriefShowsTheRolesAboutBeforeTheSeat(t *testing.T) {
 	eachBackendVirtual(t, func(t *testing.T, e *engine) {
 		checks := e.logins()
-		e.routing(strings.Replace(panelChain, "[[roles.review.routes]]", "[roles.review]\nabout = \"cross-vendor reviews\"\n\n"+
-			"[[roles.review.routes]]", 1))
+		e.routing(strings.Replace(panelChain, "[roles.review]\nclass = \"review\"\n", "[roles.review]\nclass = \"review\"\n"+
+			"about = \"cross-vendor reviews\"\n", 1))
 		if code, out, errs := e.seat(checks, "rev-a", "anthropic", "anthropic"); code != 0 {
 			t.Fatalf("%d %s %s", code, out, errs)
 		}

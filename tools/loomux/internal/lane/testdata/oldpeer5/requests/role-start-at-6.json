@@ -1,0 +1,42 @@
+{
+  "interface": 6,
+  "match": {
+    "command": "start",
+    "seat": false
+  },
+  "envelope": {
+    "interface": 6,
+    "nonce": "abababababababababababababababab",
+    "backend": "herdr",
+    "caller": {
+      "machine": "mac",
+      "pane": "w9:p1",
+      "target": "box2"
+    },
+    "files": [],
+    "cursors": {},
+    "expect": {},
+    "held": false,
+    "argv": [
+      "start",
+      "dev-y",
+      "--kind",
+      "claude",
+      "--model",
+      "claude-opus-5-5",
+      "--effort",
+      "high",
+      "--cwd",
+      "/nonexistent/old-peer-cwd"
+    ],
+    "start": {
+      "role": "dev",
+      "role_class": "write",
+      "trust": {},
+      "taken": null,
+      "routed": true,
+      "explicit": [],
+      "nonce": "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"
+    }
+  }
+}

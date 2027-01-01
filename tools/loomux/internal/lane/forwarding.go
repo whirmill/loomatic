@@ -358,6 +358,11 @@ func commandInterface(command *Command) int {
 	return min(ForwardInterface(), ForwardInterfaceFloor)
 }
 
+// classBearing is whether command is a start carrying a role (and its class): one sent at ClassInterface (#649).
+func classBearing(command *Command) bool {
+	return len(command.Argv) > 0 && command.Argv[0] == "start" && command.Start.Value("role") != nil
+}
+
 // NewCommand is Command(argv) with its defaults.
 func NewCommand(argv ...string) *Command {
 	return &Command{Argv: argv, Files: []any{}, Expect: jsonvalue.NewObject(), Cursors: jsonvalue.NewObject(),
@@ -630,6 +635,14 @@ func Call(target Target, command *Command, options CallOptions) (*Answer, error)
 		lower := "this machine"
 		if number, ok := jsonvalue.Int(theirs); ok && number < int64(ForwardInterface()) {
 			lower = target.Label
+		}
+		if number, ok := jsonvalue.Int(theirs); ok && number < ClassInterface && classBearing(command) {
+			// A start with a role needs the class verbs there (#649): never sent again at an older interface.
+			return nil, notRun(FailCode(shared.ExUnavailable, "%s speaks forwarding interface %s, and a start with a role "+
+				"(class %s) needs %d on both machines (role classes as verbs, #649): sync the mux component on %s "+
+				"(installer/sync install --yes --skip-dependency-install there), or start it without --role; nothing "+
+				"was started there", target.Label, jsonvalue.Str(theirs), jsonvalue.Str(command.Start.Value("role_class")),
+				ClassInterface, target.Label))
 		}
 		return nil, notRun(Fail("%s speaks forwarding interface %s, this machine %d: sync the mux component on %s "+
 			"(installer/sync install --yes --skip-dependency-install there); nothing was done there", target.Label,

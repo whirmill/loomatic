@@ -99,7 +99,7 @@ func RouteSummary(role string, one bool) error {
 			return chains.Named(name)
 		}
 		return fmt.Sprintf("%s (%s): explicit-only: no [roles.%s], so it starts on --kind, --model and --effort", name,
-			DefaultClasses[name], name)
+			BoundClasses[name], name)
 	}
 	if one {
 		class, err := RoleClass(chains, role, path)

@@ -51,7 +51,7 @@ func stopGates(t *testing.T, home string) []stopGate {
 	state := filepath.Join(home, "state dir")
 	for root, lanes := range map[string]map[string]string{
 		filepath.Join(home, ".local/state"): {"sub-home": `{"orchestrate": true}`},
-		state: {"sub-a": `{"role_class": "coordinator", "orchestrate": true, "depth": 1}`,
+		state: {"sub-a": `{"role_class": "coordinate", "orchestrate": true, "depth": 1}`,
 			"worker": `{"role_class": "write"}`, "advisor": `{"role_class": "advise", "orchestrate": false}`},
 	} {
 		for lane, record := range lanes {

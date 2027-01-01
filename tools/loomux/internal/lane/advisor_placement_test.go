@@ -90,8 +90,8 @@ func TestOnlyAnAdvisorOfThisCoordinatorAnchorsTheColumn(t *testing.T) {
 
 func TestEveryOtherLaneKeepsATabOfItsOwn(t *testing.T) {
 	eachBackendVirtual(t, func(t *testing.T, e *engine) {
-		e.routing("[roles.writer]\nkind = \"claude\"\n[roles.ops]\nkind = \"claude\"\n[roles.review]\nkind = \"codex\"\n" +
-			"model = \"gpt-6.1-terra\"\n[roles.coordinator]\nkind = \"claude\"\nmodel = \"claude-a\"\n")
+		e.routing("[roles.writer]\nclass = \"write\"\nkind = \"claude\"\n[roles.ops]\nclass = \"read\"\nkind = \"claude\"\n[roles.review]\nclass = \"review\"\nkind = \"codex\"\n" +
+			"model = \"gpt-6.1-terra\"\n[roles.coordinator]\nclass = \"coordinate\"\nkind = \"claude\"\nmodel = \"claude-a\"\n")
 		e.placed(t, "adv-a", advisorFlags...)
 		for name, role := range map[string][]string{"lane-w": {"--role", "writer"}, "lane-o": {"--role", "ops"},
 			"lane-r": {"--role", "review", "--author", "anthropic"}, "lane-c": {"--role", "coordinator"},

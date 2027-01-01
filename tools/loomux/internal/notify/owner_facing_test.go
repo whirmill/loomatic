@@ -12,7 +12,7 @@ import (
 )
 
 const ownerFacingRecord = `{"pane_id": "block:own-a", "backend": "rex", "role": "coordinator", ` +
-	`"role_class": "coordinator", "reports_to": "user"}`
+	`"role_class": "coordinate", "reports_to": "user"}`
 
 // laneRecord writes name's start record on this machine and returns its path.
 func (f *fixture) laneRecord(name, text string) string {
@@ -86,7 +86,7 @@ func TestEveryOtherLaneStaysSilentAndRefused(t *testing.T) {
 	f.switchOn()
 	config := f.read(f.configFile())
 	f.laneRecord("own-a", ownerFacingRecord)
-	f.laneRecord("plain", `{"pane_id": "block:plain", "backend": "rex", "role": "coordinator", "role_class": "coordinator"}`)
+	f.laneRecord("plain", `{"pane_id": "block:plain", "backend": "rex", "role": "coordinator", "role_class": "coordinate"}`)
 	f.laneRecord("pane-a", strings.Replace(ownerFacingRecord, `"user"`, `"block:01"`, 1))
 	f.laneRecord("listed", strings.Replace(ownerFacingRecord, `"user"`, `["user"]`, 1))
 	f.laneRecord("remote", strings.Replace(ownerFacingRecord, `"backend"`, `"machine": "box2", "backend"`, 1))

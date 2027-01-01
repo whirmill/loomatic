@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -170,7 +171,7 @@ func TestAStartPlacementNeverMovesStaysHereWithoutSSH(t *testing.T) {
 	noRole := p.lane([]string{"start", "st-norole", "--kind", "claude", "--cwd", p.here, "--wt-branch", "feat/nr"},
 		p.sealed()...)
 	if machine, line := placedOn(noRole); noRole.code != 0 || machine != "mac" ||
-		!strings.Contains(line, "here: no role: review, ops and writer roles are placed") {
+		!strings.Contains(line, "here: no role: review, read and write classes are placed") {
 		t.Fatal(noRole)
 	}
 	noBranch := p.lane([]string{"start", "st-plain", "--role", "ops", "--cwd", p.here}, p.sealed()...)
@@ -370,7 +371,7 @@ func TestARexHostTakesThePlacedLaneFromItsOwnClone(t *testing.T) {
 	record := readMap(t, r.peerLanes+"/rx-b/.meta/lane.json")
 	pointer := readMap(t, r.lanes+"/rx-b/.meta/forward.json")
 	if record["backend"] != "rex" || record["cwd"] != r.tmp+"/wt-feat-rx-b" || pointer["placement"] == nil ||
-		!strings.Contains(fileText(r.log)+fileText(r.peerLog)+fileText(r.sshLog), "lane forwarded --interface 3") {
+		!strings.Contains(fileText(r.log)+fileText(r.peerLog)+fileText(r.sshLog), "lane forwarded --interface "+strconv.Itoa(ClassInterface)) {
 		t.Fatal(record, pointer)
 	}
 }

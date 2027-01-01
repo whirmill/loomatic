@@ -136,12 +136,12 @@ func checkedReviewVendors(where, role string, chain []Route) error {
 }
 
 // checkedCoverage refuses a table where a review-class role's chain has no subscription entry of another vendor than
-// one a write-class or coordinator-class chain can produce: that work could then only be reviewed by its own vendor
+// one a write-class or coordinate-class chain can produce: that work could then only be reviewed by its own vendor
 // or a metered route. Each review-class role is checked; without one every review start is refused anyway.
 func checkedCoverage(path string, chains Chains) error {
 	var producers []string
 	for _, role := range chains.Order {
-		if class := chains.Class[role]; class == ClassWrite || class == ClassCoordinator {
+		if class := chains.Class[role]; class == ClassWrite || class == ClassCoordinate {
 			producers = append(producers, role)
 		}
 	}

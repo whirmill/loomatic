@@ -22,7 +22,7 @@ var explicitCoordinator = []string{"--role", "coordinator", "--kind", "claude", 
 // ownerFacing makes lane's start record an owner-facing coordinator lane's, as start records it.
 func ownerFacing(e *engine, lane string) {
 	e.updateStart(lane, func(data *jsonvalue.Object) {
-		data.Set("role", "coordinator").Set("role_class", "coordinator").Set("orchestrate", true).Set("depth", 1).
+		data.Set("role", "coordinator").Set("role_class", "coordinate").Set("orchestrate", true).Set("depth", 1).
 			Set("reports_to", "user")
 	})
 }
@@ -39,7 +39,7 @@ func TestAnOwnerFacingCoordinatorLaneIsStartedOnlyByARootAndOnlyAsACoordinator(t
 				t.Errorf("%v: %d %q %q; login checks %v", flags, code, out, errs, checks.asked)
 			}
 		}
-		refused("--owner-facing needs --role coordinator", "--role", "writer", "--kind", "claude", "--model", "claude-a")
+		refused("--owner-facing needs --role coordinator", "--role", "review", "--kind", "claude", "--model", "claude-a")
 		refused("--owner-facing needs --role coordinator", "--role", "advisor", "--kind", "claude", "--model", "claude-a",
 			"--effort", "high")
 		refused("--owner-facing needs --role coordinator", "--kind", "claude")
@@ -49,7 +49,7 @@ func TestAnOwnerFacingCoordinatorLaneIsStartedOnlyByARootAndOnlyAsACoordinator(t
 		// a root starts it, and its record names whom it answers to; a coordinator lane without the flag names nobody
 		code, out, errs := e.start(checks, "own-a", append([]string{"--owner-facing"}, explicitCoordinator...)...)
 		record := e.startRecord("own-a")
-		if code != 0 || record.Value("reports_to") != "user" || record.Value("role_class") != "coordinator" ||
+		if code != 0 || record.Value("reports_to") != "user" || record.Value("role_class") != "coordinate" ||
 			record.Value("orchestrate") != true || !jsonvalue.Eq(record.Value("depth"), 1) ||
 			!strings.Contains(out, "lane send own-a --brief --no-wait (it answers to the owner: arm no wait on it)\n") {
 			t.Fatalf("%d %s %s %v", code, out, errs, record)
@@ -65,10 +65,10 @@ func TestAnOwnerFacingCoordinatorLaneIsStartedOnlyByARootAndOnlyAsACoordinator(t
 			back()
 		}
 	})
-	// placement never moves it: a start of class coordinator stays here
+	// placement never moves it: a start of class coordinate stays here
 	args := &StartArgs{WtBranch: "feat/x"}
-	args.Class = "coordinator"
-	if why := stayHere(args, &placement.Config{Policy: placement.PolicyBalanced}); why != "role class coordinator" {
+	args.Class = ClassCoordinate
+	if why := stayHere(args, &placement.Config{Policy: placement.PolicyBalanced}); why != "role class coordinate" {
 		t.Error(why)
 	}
 }
@@ -250,7 +250,7 @@ func TestARootsStatusWarnsOfNoLaneAnOwnerFacingCoordinatorLaneRunsOnAnotherMachi
 	}
 	writePending()
 	own := map[string]any{"pane_id": "w9:p5", "tab_id": "w9:t5", "workspace_id": "w9", "kind": "claude", "cwd": f.base,
-		"coordinator": "w9:p1", "started": 1.0, "generation": "gen-own-a", "role": "coordinator", "role_class": "coordinator",
+		"coordinator": "w9:p1", "started": 1.0, "generation": "gen-own-a", "role": "coordinator", "role_class": "coordinate",
 		"orchestrate": true, "depth": 1, "reports_to": "user"}
 	writeLaneJSON(t, f.lanes+"/own-a/.meta/lane.json", own)
 	status := func(extra ...string) string {
@@ -287,7 +287,7 @@ func TestARootsStatusWarnsOfNoLaneAnOwnerFacingCoordinatorLaneRunsOnAnotherMachi
 func TestAForwardedOwnerFacingStartIsRefusedWithNothingCreated(t *testing.T) {
 	f := newForward(t)
 	out := f.forwardedThere(append([]string{"start", "own-f", "--cwd", f.worktree, "--owner-facing"}, explicitCoordinator[2:]...),
-		map[string]any{"role": "coordinator", "role_class": "coordinator", "routed": nil, "explicit": []any{}}, nil)
+		map[string]any{"role": "coordinator", "role_class": "coordinate", "routed": nil, "explicit": []any{}}, nil)
 	if trailer := trailerOf(out); out.code != 1 || !strings.Contains(out.stderr+out.stdout, "--owner-facing is local only in this version: no --machine") ||
 		trailer == nil || trailer["created"] != false || exists(f.peer+"/own-f/.meta/lane.json") || !f.noTabThere() {
 		t.Fatal(out)
@@ -318,7 +318,7 @@ func TestAnOwnerFacingCoordinatorLaneStartsPlainLanesWithinTheDepth(t *testing.T
 
 func TestARerouteKeepsAnOwnerFacingCoordinatorLaneOwnerFacing(t *testing.T) {
 	eachBackendVirtual(t, func(t *testing.T, e *engine) {
-		e.routing("[roles.coordinator]\nabout = \"coordinates\"\nroutes = [\n" +
+		e.routing("[roles.coordinator]\nclass = \"coordinate\"\nabout = \"coordinates\"\nroutes = [\n" +
 			"  { kind = \"claude\", model = \"claude-a\", effort = \"high\" },\n" +
 			"  { kind = \"claude\", model = \"claude-b\", effort = \"high\" },\n]\n")
 		checks := e.logins()
@@ -361,7 +361,7 @@ func TestARerouteKeepsAnOwnerFacingCoordinatorLaneOwnerFacing(t *testing.T) {
 
 func TestARerouteThatSentNoPromptPrintsAnOwnerFacingLanesSendWithNoWait(t *testing.T) {
 	eachBackendVirtual(t, func(t *testing.T, e *engine) {
-		e.routing("[roles.coordinator]\nabout = \"coordinates\"\nroutes = [\n" +
+		e.routing("[roles.coordinator]\nclass = \"coordinate\"\nabout = \"coordinates\"\nroutes = [\n" +
 			"  { kind = \"claude\", model = \"claude-a\", effort = \"high\" },\n" +
 			"  { kind = \"claude\", model = \"claude-b\", effort = \"high\" },\n]\n")
 		checks := e.logins()
@@ -405,7 +405,7 @@ func TestTheGuardLeavesAnOwnerFacingCoordinatorLaneToTheOwner(t *testing.T) {
 	s := newGuardScene(t)
 	result := s.base + "/result.md"
 	for _, reportsTo := range []string{"user", ""} {
-		record := map[string]any{"pane_id": "w1:p5", "role": "coordinator", "role_class": "coordinator"}
+		record := map[string]any{"pane_id": "w1:p5", "role": "coordinator", "role_class": "coordinate"}
 		if reportsTo != "" {
 			record["reports_to"] = reportsTo
 		}
@@ -426,7 +426,7 @@ func TestTheGuardLeavesAnOwnerFacingCoordinatorLaneToTheOwner(t *testing.T) {
 // hooks' notify gates pass on it.
 func TestOnlyAnOwnerFacingLanesEnvironmentSaysItReportsToTheOwner(t *testing.T) {
 	eachBackendVirtual(t, func(t *testing.T, e *engine) {
-		e.routing("[roles.coordinator]\nabout = \"coordinates\"\nroutes = [\n" +
+		e.routing("[roles.coordinator]\nclass = \"coordinate\"\nabout = \"coordinates\"\nroutes = [\n" +
 			"  { kind = \"claude\", model = \"claude-a\", effort = \"high\" },\n" +
 			"  { kind = \"claude\", model = \"claude-b\", effort = \"high\" },\n]\n")
 		checks := e.logins()
@@ -469,9 +469,9 @@ func TestOnlyAnOwnerFacingLanesEnvironmentSaysItReportsToTheOwner(t *testing.T) 
 // its record; an owner-facing or a plain coordinator lane gets no such marker.
 func TestOnlyAnAdvisorLanesEnvironmentSaysItsQuestionsGoToTheOwner(t *testing.T) {
 	eachBackendVirtual(t, func(t *testing.T, e *engine) {
-		e.routing("[roles.coordinator]\nabout = \"coordinates\"\nroutes = [\n" +
+		e.routing("[roles.coordinator]\nclass = \"coordinate\"\nabout = \"coordinates\"\nroutes = [\n" +
 			"  { kind = \"claude\", model = \"claude-a\", effort = \"high\" },\n]\n" +
-			"[roles.advisor]\nabout = \"advises\"\nroutes = [\n" +
+			"[roles.advisor]\nclass = \"advise\"\nabout = \"advises\"\nroutes = [\n" +
 			"  { kind = \"claude\", model = \"claude-a\", effort = \"high\" },\n" +
 			"  { kind = \"claude\", model = \"claude-b\", effort = \"high\" },\n]\n")
 		checks := e.logins()

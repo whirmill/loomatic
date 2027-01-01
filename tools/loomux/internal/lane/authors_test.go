@@ -15,7 +15,10 @@ import (
 	"time"
 )
 
-const authorsChain = `[[roles.review.routes]]
+const authorsChain = `[roles.review]
+class = "review"
+
+[[roles.review.routes]]
 kind = "claude"
 model = "claude-opus-5-5"
 effort = "high"
@@ -29,6 +32,7 @@ kind = "codex"
 model = "gpt-6.2-sol"
 
 [roles.writer]
+class = "write"
 kind = "claude"
 model = "claude-opus-5-5"
 effort = "high"
@@ -223,7 +227,7 @@ func TestAPinnedRouteOfTheAuthorsVendorIsRefused(t *testing.T) {
 func TestAListedReviewModelOfTheAuthorsVendorIsRefused(t *testing.T) {
 	r := newRoutingTables(t)
 	path := r.table("[billing]\nmetered = \"listed\"\n\n[[billing.listed]]\nrole = \"review\"\nprovider = " +
-		"\"openrouter-alt\"\nmodel = \"anthropic/claude-opus-5-5\"\n\n[roles.review]\nkind = \"pi\"\nmodel = " +
+		"\"openrouter-alt\"\nmodel = \"anthropic/claude-opus-5-5\"\n\n[roles.review]\nclass = \"review\"\nkind = \"pi\"\nmodel = " +
 		"\"google-ai-ultra/gemini-4-neon\"\neffort = \"high\"\n")
 	pick := func(author string) (*RoutePlan, error) {
 		return Plan(&RoleArgs{Role: "review", Kind: "pi", HasKind: true, Model: "openrouter-alt/anthropic/claude-opus-5-5",
@@ -253,8 +257,8 @@ func TestEveryRouteOfTheAuthorsVendorRefusesTheStart(t *testing.T) {
 func TestAReviewEntryOfNoKnownVendorIsRefusedAtLoad(t *testing.T) {
 	r := newRoutingTables(t)
 	for _, test := range [][2]string{
-		{"[roles.review]\nkind = \"agy\"\n", "role review's route 1 (agy): it names no model, so its vendor cannot be told"},
-		{"[roles.review]\nkind = \"pi\"\nmodel = \"zai/glm-5\"\n", "model zai/glm-5 is of no known family"},
+		{"[roles.review]\nclass = \"review\"\nkind = \"agy\"\n", "role review's route 1 (agy): it names no model, so its vendor cannot be told"},
+		{"[roles.review]\nclass = \"review\"\nkind = \"pi\"\nmodel = \"zai/glm-5\"\n", "model zai/glm-5 is of no known family"},
 		{chainOf("agy gemini-4-neon-high", "pi openai-codex/my-model"), "role review's route 2 (pi / openai-codex/my-model)"},
 		{chainOf("pi openrouter/anthropic/gpt-6"), "model openrouter/anthropic/gpt-6 names two vendors"},
 	} {
@@ -263,7 +267,7 @@ func TestAReviewEntryOfNoKnownVendorIsRefusedAtLoad(t *testing.T) {
 		}
 	}
 	// Another role's route of no known family is no review's: it loads.
-	if _, err := LoadTable(r.table("[roles.ops]\nkind = \"pi\"\nmodel = \"zai/glm-5\"\n")); err != nil {
+	if _, err := LoadTable(r.table("[roles.ops]\nclass = \"read\"\nkind = \"pi\"\nmodel = \"zai/glm-5\"\n")); err != nil {
 		t.Error(err)
 	}
 }
@@ -273,22 +277,22 @@ func TestTheReviewChainMustCoverEveryWriterAndCoordinatorVendor(t *testing.T) {
 	listed := "[billing]\nmetered = \"listed\"\n\n[[billing.listed]]\nrole = \"review\"\nprovider = \"openrouter\"\n" +
 		"model = \"openai/gpt-6.2-sol\"\n\n"
 	for _, test := range [][2]string{
-		{"[roles.writer]\nkind = \"claude\"\n\n[roles.review]\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\n",
+		{"[roles.writer]\nclass = \"write\"\nkind = \"claude\"\n\n[roles.review]\nclass = \"review\"\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\n",
 			"vendor anthropic (role writer's route 1, claude) is not covered: role review's chain has no subscription " +
 				"route of another vendor"},
 		// agy without a model can be either vendor it serves: one review vendor never covers both.
-		{"[roles.writer]\nkind = \"agy\"\n\n[roles.review]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n",
+		{"[roles.writer]\nclass = \"write\"\nkind = \"agy\"\n\n[roles.review]\nclass = \"review\"\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n",
 			"vendor google (role writer's route 1, agy) is not covered"},
 		// a metered review route of another vendor covers nothing.
-		{listed + "[roles.coordinator]\nkind = \"codex\"\nmodel = \"gpt-6.2-sol\"\n\n" +
+		{listed + "[roles.coordinator]\nclass = \"coordinate\"\nkind = \"codex\"\nmodel = \"gpt-6.2-sol\"\n\n" +
 			chainOf("codex gpt-6.1-terra", "pi openrouter/openai/gpt-6.2-sol") +
 			"[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"openrouter/google/gemini-4-carbon\"\n\n" +
 			"[[billing.listed]]\nrole = \"review\"\nprovider = \"openrouter\"\nmodel = \"google/gemini-4-carbon\"\n",
 			"vendor openai (role coordinator's route 1, codex / gpt-6.2-sol) is not covered"},
-		{listed + "[roles.writer]\nkind = \"codex\"\n\n" + chainOf("codex gpt-6.1-terra", "pi openrouter/openai/gpt-6.2-sol"),
+		{listed + "[roles.writer]\nclass = \"write\"\nkind = \"codex\"\n\n" + chainOf("codex gpt-6.1-terra", "pi openrouter/openai/gpt-6.2-sol"),
 			"vendor openai (role writer's route 1, codex) is not covered"},
-		{"[[roles.writer.routes]]\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\n\n[[roles.writer.routes]]\nkind = " +
-			"\"codex\"\nmodel = \"gpt-6.2-sol\"\n\n[roles.review]\nkind = \"codex\"\nmodel = \"gpt-6.1-terra\"\n",
+		{"[roles.writer]\nclass = \"write\"\n\n[[roles.writer.routes]]\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\n\n[[roles.writer.routes]]\nkind = " +
+			"\"codex\"\nmodel = \"gpt-6.2-sol\"\n\n[roles.review]\nclass = \"review\"\nkind = \"codex\"\nmodel = \"gpt-6.1-terra\"\n",
 			"vendor openai (role writer's route 2, codex / gpt-6.2-sol) is not covered"},
 	} {
 		if _, err := LoadTable(r.table(test[0])); err == nil || !strings.Contains(errText(err), test[1]) {
@@ -297,9 +301,9 @@ func TestTheReviewChainMustCoverEveryWriterAndCoordinatorVendor(t *testing.T) {
 	}
 	for _, text := range []string{
 		authorsChain,
-		"[roles.writer]\nkind = \"agy\"\n\n" + chainOf("agy gemini-4-neon-high", "codex gpt-6.2-sol"),
-		"[roles.writer]\nkind = \"pi\"\nmodel = \"zai/glm-5\"\n\n[roles.review]\nkind = \"codex\"\nmodel = \"gpt-6.2-sol\"\n",
-		"[roles.writer]\nkind = \"claude\"\n", // no review route: every review start is refused anyway
+		"[roles.writer]\nclass = \"write\"\nkind = \"agy\"\n\n" + chainOf("agy gemini-4-neon-high", "codex gpt-6.2-sol"),
+		"[roles.writer]\nclass = \"write\"\nkind = \"pi\"\nmodel = \"zai/glm-5\"\n\n[roles.review]\nclass = \"review\"\nkind = \"codex\"\nmodel = \"gpt-6.2-sol\"\n",
+		"[roles.writer]\nclass = \"write\"\nkind = \"claude\"\n", // no review route: every review start is refused anyway
 	} {
 		if _, err := LoadTable(r.table(text)); err != nil {
 			t.Errorf("%q: %v", text, err)
@@ -309,7 +313,7 @@ func TestTheReviewChainMustCoverEveryWriterAndCoordinatorVendor(t *testing.T) {
 
 func TestRerouteKeepsTheAuthorsAndSkipsTheirVendorOnHerdr(t *testing.T) {
 	l := newLifecycle(t)
-	table := l.routing("[[roles.review.routes]]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n\n"+
+	table := l.routing("[roles.review]\nclass = \"review\"\n\n[[roles.review.routes]]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n\n"+
 		"[[roles.review.routes]]\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\n\n"+
 		"[[roles.review.routes]]\nkind = \"codex\"\nmodel = \"gpt-6.2-sol\"\n", true)
 	if done := l.start("rev-p", []string{"--role", "review", "--author", "anthropic", "--cwd", l.cwd}, table); done.code != 0 ||
@@ -407,11 +411,11 @@ func TestForTakesASingleVendorHarnessesVendorForAModelItCannotTell(t *testing.T)
 func TestTheCoverageTakesASingleVendorHarnessesVendorForAModelOfNoKnownFamily(t *testing.T) {
 	r := newRoutingTables(t)
 	for _, test := range [][2]string{
-		{"[roles.writer]\nkind = \"codex\"\nmodel = \"my-codex-model\"\n\n[roles.review]\nkind = \"codex\"\nmodel = " +
+		{"[roles.writer]\nclass = \"write\"\nkind = \"codex\"\nmodel = \"my-codex-model\"\n\n[roles.review]\nclass = \"review\"\nkind = \"codex\"\nmodel = " +
 			"\"gpt-6.2-sol\"\n", "vendor openai (role writer's route 1, codex / my-codex-model) is not covered"},
-		{"[roles.coordinator]\nkind = \"claude\"\nmodel = \"opus[1m]\"\n\n[roles.review]\nkind = \"claude\"\nmodel = " +
+		{"[roles.coordinator]\nclass = \"coordinate\"\nkind = \"claude\"\nmodel = \"opus[1m]\"\n\n[roles.review]\nclass = \"review\"\nkind = \"claude\"\nmodel = " +
 			"\"claude-opus-5-5\"\n", "vendor anthropic (role coordinator's route 1, claude / opus[1m]) is not covered"},
-		{"[roles.writer]\nkind = \"codex\"\nmodel = \"o3\"\n\n[roles.review]\nkind = \"codex\"\nmodel = " +
+		{"[roles.writer]\nclass = \"write\"\nkind = \"codex\"\nmodel = \"o3\"\n\n[roles.review]\nclass = \"review\"\nkind = \"codex\"\nmodel = " +
 			"\"gpt-6.2-sol\"\n", "vendor openai (role writer's route 1, codex / o3) is not covered"},
 	} {
 		if _, err := LoadTable(r.table(test[0])); err == nil || !strings.Contains(errText(err), test[1]) {
@@ -419,7 +423,7 @@ func TestTheCoverageTakesASingleVendorHarnessesVendorForAModelOfNoKnownFamily(t 
 		}
 	}
 	// agy and pi keep today's rule: a model of no known family is "other", which any known review vendor covers.
-	if _, err := LoadTable(r.table("[roles.writer]\nkind = \"agy\"\nmodel = \"my-agy-model\"\n\n[roles.review]\nkind = " +
+	if _, err := LoadTable(r.table("[roles.writer]\nclass = \"write\"\nkind = \"agy\"\nmodel = \"my-agy-model\"\n\n[roles.review]\nclass = \"review\"\nkind = " +
 		"\"codex\"\nmodel = \"gpt-6.2-sol\"\n")); err != nil {
 		t.Error(err)
 	}
@@ -434,7 +438,7 @@ func TestAListedReviewModelOfNoTellableVendorIsRefused(t *testing.T) {
 			"vendor mistral",
 	} {
 		path := r.table("[billing]\nmetered = \"listed\"\n\n[[billing.listed]]\nrole = \"review\"\nprovider = " +
-			"\"openrouter-alt\"\nmodel = \"" + model + "\"\n\n[roles.review]\nkind = \"pi\"\nmodel = " +
+			"\"openrouter-alt\"\nmodel = \"" + model + "\"\n\n[roles.review]\nclass = \"review\"\nkind = \"pi\"\nmodel = " +
 			"\"google-ai-ultra/gemini-4-neon\"\neffort = \"high\"\n")
 		_, err := Plan(&RoleArgs{Role: "review", Kind: "pi", HasKind: true, Model: "openrouter-alt/" + model,
 			HasModel: true, Author: []string{"mistral"}}, path)
@@ -449,7 +453,7 @@ func TestAListedReviewModelOfNoTellableVendorIsRefused(t *testing.T) {
 func TestAForwardedReviewStartIsCheckedForItsAuthorsThereOnHerdr(t *testing.T) {
 	f := newForward(t)
 	review := func(authors ...any) map[string]any {
-		start := map[string]any{"role": "review", "routed": true, "explicit": []any{}}
+		start := map[string]any{"role": "review", "role_class": "review", "routed": true, "explicit": []any{}}
 		if len(authors) > 0 {
 			start["authors"] = authors
 		}
@@ -482,7 +486,7 @@ func TestAForwardedReviewStartIsCheckedForItsAuthorsThereOnRex(t *testing.T) {
 		{[]any{"google", "anthropic"}, "the forwarded review start of fix-x: model claude-opus-5-5 is of the " +
 			"authors' vendors google, anthropic"},
 	} {
-		start := map[string]any{"role": "review", "routed": true, "explicit": []any{}}
+		start := map[string]any{"role": "review", "role_class": "review", "routed": true, "explicit": []any{}}
 		if test.authors != nil {
 			start["authors"] = test.authors
 		}
@@ -504,7 +508,7 @@ func TestAForwardedReviewStartIsCheckedForItsAuthorsThereOnRex(t *testing.T) {
 // route`, never an explicit --kind start.
 func TestARefusedRoleTableNeverStopsAnExplicitStart(t *testing.T) {
 	l := newLifecycle(t)
-	text := "[billing]\nmetered = \"deny\"\n\n[roles.review]\nkind = \"agy\"\n\n[roles.ops]\nkind = \"codex\"\n"
+	text := "[billing]\nmetered = \"deny\"\n\n[roles.review]\nclass = \"review\"\nkind = \"agy\"\n\n[roles.ops]\nclass = \"read\"\nkind = \"codex\"\n"
 	refusal := "role review's route 1 (agy): it names no model, so its vendor cannot be told"
 	l.routing(text, true)
 	if _, err := LoadBilling(l.base + "/config/loomux/routing.toml"); err != nil {

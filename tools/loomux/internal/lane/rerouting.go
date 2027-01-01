@@ -113,10 +113,27 @@ func shownTarget(target Target) string {
 		orDefault(target.SSHTarget, "no SSH target"))
 }
 
+// roleRerouteGap refuses the reroute of a role lane whose machine, label, speaks below ClassInterface (#649) or names
+// no interface: its restart there would be refused after the close (exit 69, the gap).
+func roleRerouteGap(name string, remote *jsonvalue.Object, label string, iface int64, known bool) error {
+	role := remote.Value("role")
+	if role == nil || known && iface >= ClassInterface {
+		return nil
+	}
+	speaks := "names no forwarding interface"
+	if known {
+		speaks = fmt.Sprintf("speaks forwarding interface %d", iface)
+	}
+	return FailCode(shared.ExUnavailable, "%s has role %s, whose restart needs forwarding interface %d on %s (role "+
+		"classes as verbs, #649), which %s: sync the mux component on %s (installer/sync install --yes "+
+		"--skip-dependency-install there), then reroute again; nothing was done", name, jsonvalue.Str(role),
+		ClassInterface, label, speaks, label)
+}
+
 // remotePreflight is a lane there's reroute checks before its close (#651): its machine resolves to the exact target
 // its pointer recorded, answers its status (failing closed), and is not paused (a machine before #651 says nothing of
-// its pause: refused, sync it). A panel seat's machine speaks PanelSeatInterface too (#686): an older one would refuse
-// the seat's start after the close. The recorded failure, as QuotaFailure reads it.
+// its pause: refused, sync it). A panel seat's machine speaks PanelSeatInterface too (#686), and a role lane's
+// ClassInterface (#649): an older one would refuse the start after the close. The recorded failure, as QuotaFailure reads it.
 func remotePreflight(name string, remote *jsonvalue.Object) (*jsonvalue.Object, *Target, error) {
 	recorded := TargetOf(remote)
 	resolved, err := Resolve(recorded.Label)
@@ -150,6 +167,9 @@ func remotePreflight(name string, remote *jsonvalue.Object) (*jsonvalue.Object, 
 			"%s: sync the mux component on %s (installer/sync install --yes --skip-dependency-install there), then "+
 			"reroute again; nothing was done", name, orDefault(seat.Str("vendor"), "?"), PanelSeatInterface,
 			recorded.Label, speaks, recorded.Label)
+	}
+	if err := roleRerouteGap(name, remote, recorded.Label, probed.iface, probed.ifaceKnown); err != nil {
+		return nil, nil, err
 	}
 	if !probed.pausedKnown {
 		return nil, nil, Fail("%s: %s's lane says nothing of its remote pause (it is older than this one): sync the mux "+

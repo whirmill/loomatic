@@ -261,8 +261,11 @@ func TestTheStopGuardSpeaksOnlyInARootOrACoordinatorLane(t *testing.T) {
 			{"a worker lane", "me", []any{"role", "writer", "role_class", ClassWrite}, false},
 			{"an advisor lane", "me", []any{"role", "advisor", "role_class", ClassAdvise}, false},
 			{"a worker that lost its variable", "", []any{"role", "writer", "role_class", ClassWrite}, false},
-			{"a coordinator lane", "me", []any{"role", "coordinator", "role_class", ClassCoordinator, "orchestrate", true,
+			{"a coordinator lane", "me", []any{"role", "coordinator", "role_class", ClassCoordinate, "orchestrate", true,
 				"depth", 1}, true},
+			// A live record is read strictly (#649): the class spelled before the verbs is no class.
+			{"a coordinator lane recorded as class coordinator", "me", []any{"role", "coordinator", "role_class",
+				LegacyCoordinatorClass, "orchestrate", true, "depth", 1}, false},
 			{"a lane with no record here", "elsewhere", nil, false},
 		} {
 			s.fresh()
@@ -527,9 +530,10 @@ func TestTheAgyStopGuardSpeaksOnlyInARootOrACoordinatorLane(t *testing.T) {
 		path := s.statePath("me", ".lane")
 		os.MkdirAll(filepath.Dir(path), 0o755)
 		t.Setenv("LOOMATIC_LANE", "me")
-		for class, speaks := range map[string]bool{ClassWrite: false, ClassAdvise: false, ClassCoordinator: true} {
+		for class, speaks := range map[string]bool{ClassWrite: false, ClassAdvise: false, ClassCoordinate: true} {
 			s.fresh()
-			record := jsonvalue.NewObject("pane_id", s.fake.Own, "coordinator", "root", "role_class", class)
+			role := map[string]string{ClassWrite: "dev", ClassAdvise: "advisor", ClassCoordinate: "coordinator"}[class]
+			record := jsonvalue.NewObject("pane_id", s.fake.Own, "coordinator", "root", "role", role, "role_class", class)
 			if speaks {
 				record.Set("orchestrate", true)
 				record.Set("depth", 1)

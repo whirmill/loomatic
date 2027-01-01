@@ -77,7 +77,7 @@ func mineHere(record *jsonvalue.Object, panes []string) bool {
 }
 
 // MineLanes are the open lanes whose coordinator is one of panes, as `lane status` counts its own (no orphan, no
-// lane of a sub-coordinator below it): this machine's start records (mineHere) and the pointers to lanes on other
+// lane of a coordinator lane below it): this machine's start records (mineHere) and the pointers to lanes on other
 // machines, sorted.
 func MineLanes(panes []string) []string {
 	found := map[string]bool{}

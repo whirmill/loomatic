@@ -15,7 +15,7 @@ import (
 )
 
 // seatChain is a review chain with one anthropic entry on Claude and one google entry on Pi.
-const seatChain = "[[roles.review.routes]]\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\n\n" +
+const seatChain = "[roles.review]\nclass = \"review\"\n\n[[roles.review.routes]]\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\n\n" +
 	"[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"google-ai-ultra/gemini-4-neon\"\n"
 
 // seatSide is one backend's fixture, as the seat tests drive it.
@@ -127,7 +127,7 @@ func seatJSON(value any) string {
 	return string(data)
 }
 
-// A seat with --machine goes at PanelSeatInterface; the target records it, its same_vendor derived from the authors,
+// A seat with --machine goes at ClassInterface, above PanelSeatInterface (a seat is a role's start, #649); the target records it, its same_vendor derived from the authors,
 // and the pointer here keeps it, so status shows it offline too.
 func TestAPanelSeatStartsOnASavedMachineAtThePanelSeatInterface(t *testing.T) {
 	osTest(t, "the forwarding and placement process fixtures of both backends")
@@ -136,7 +136,7 @@ func TestAPanelSeatStartsOnASavedMachineAtThePanelSeatInterface(t *testing.T) {
 		done := s.seat("rev-g", "google", "anthropic")
 		record := s.peerRecord("rev-g")
 		if done.code != 0 || !strings.Contains(done.stdout, "panel seat google: route 2/2; vendor google's subscription entries: route 2\n") ||
-			strings.Contains(done.stdout, "NOTE: same-vendor") || !strings.Contains(s.wire(), "lane forwarded --interface "+strconv.Itoa(PanelSeatInterface)) ||
+			strings.Contains(done.stdout, "NOTE: same-vendor") || !strings.Contains(s.wire(), "lane forwarded --interface "+strconv.Itoa(ClassInterface)) ||
 			seatJSON(record["panel_seat"]) != `{"same_vendor":false,"vendor":"google"}` || record["model"] != "google-ai-ultra/gemini-4-neon" ||
 			seatJSON(record["route"]) != `{"index":2,"of":2,"panel_primary":2,"skipped":[]}` {
 			t.Fatal(done, record)
@@ -157,7 +157,7 @@ func TestAPanelSeatStartsOnASavedMachineAtThePanelSeatInterface(t *testing.T) {
 }
 
 // anthropicTriple is a review chain of three anthropic entries around a google one.
-const anthropicTriple = "[[roles.review.routes]]\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\n\n" +
+const anthropicTriple = "[roles.review]\nclass = \"review\"\n\n[[roles.review.routes]]\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\n\n" +
 	"[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"google-ai-ultra/gemini-4-neon\"\n\n" +
 	"[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"google-ai-ultra/claude-opus-5-5\"\n\n" +
 	"[[roles.review.routes]]\nkind = \"claude\"\nmodel = \"claude-fable-5-2\"\n"
@@ -185,7 +185,7 @@ func TestAPanelSeatThereReroutesThereAsASeatOfItsVendor(t *testing.T) {
 			t.Error(hint)
 		}
 		seats := func() int {
-			return strings.Count(s.wire(), "lane forwarded --interface "+strconv.Itoa(PanelSeatInterface))
+			return strings.Count(s.wire(), "lane forwarded --interface "+strconv.Itoa(ClassInterface))
 		}
 		// runs checks that the seat runs there on route index, its record and the pointer here agreeing.
 		runs := func(what string, done laneRun, model, route string) {
@@ -305,27 +305,27 @@ func TestTheTargetChecksAForwardedSeatAgainAndRefusesItTerminally(t *testing.T) 
 			{4, argv(), seatStart(), "came at forwarding interface 4: a seat needs 5"},
 			// Below a start's own floor too (#686): never the floor's refusal, whose created: false moves a placed start.
 			{2, argv(), seatStart(), "came at forwarding interface 2: a seat needs 5"},
-			{5, argv(), with(func(start map[string]any) { delete(start, "taken") }), "carries no taken route"},
-			{5, argv(), with(taken(map[string]any{"panel_primary": 3, "of": 3})), "out of bounds"},
-			{5, argv(), with(taken(map[string]any{"of": 1})), "out of bounds"},
-			{5, argv(), with(taken(map[string]any{"index": true})), "out of bounds"},
-			{5, argv(), with(taken(map[string]any{"by": "--route 1"})), "is pinned by '--route 1'"},
-			{5, argv(), with(taken(map[string]any{"by": "--no-fallback", "skipped": []any{map[string]any{}}})), "is pinned by '--no-fallback' with 1 skips"},
-			{5, argv(), with(taken(map[string]any{"same_vendor_fallback": true})), "is taken as a same-vendor fallback"},
-			{5, argv(), with(func(start map[string]any) { start["explicit"] = []any{"--model"} }), "carries explicit flags"},
-			{5, argv(), with(func(start map[string]any) { start["routed"] = false }), "is no routed start"},
-			{5, argv(), with(func(start map[string]any) { start["role"], start["role_class"] = "writer", "write" }), "of no review class"},
-			{5, argv(), with(func(start map[string]any) { delete(start, "authors") }), "names no authors"},
-			{5, argv(), with(func(start map[string]any) { start["panel_seat"] = map[string]any{"vendor": "mistral"} }), "names no known vendor"},
-			{5, argv(), with(func(start map[string]any) { delete(start, "panel_seat") }), "names no known vendor"},
-			{5, argv(), with(func(start map[string]any) {
+			{ClassInterface, argv(), with(func(start map[string]any) { delete(start, "taken") }), "carries no taken route"},
+			{ClassInterface, argv(), with(taken(map[string]any{"panel_primary": 3, "of": 3})), "out of bounds"},
+			{ClassInterface, argv(), with(taken(map[string]any{"of": 1})), "out of bounds"},
+			{ClassInterface, argv(), with(taken(map[string]any{"index": true})), "out of bounds"},
+			{ClassInterface, argv(), with(taken(map[string]any{"by": "--route 1"})), "is pinned by '--route 1'"},
+			{ClassInterface, argv(), with(taken(map[string]any{"by": "--no-fallback", "skipped": []any{map[string]any{}}})), "is pinned by '--no-fallback' with 1 skips"},
+			{ClassInterface, argv(), with(taken(map[string]any{"same_vendor_fallback": true})), "is taken as a same-vendor fallback"},
+			{ClassInterface, argv(), with(func(start map[string]any) { start["explicit"] = []any{"--model"} }), "carries explicit flags"},
+			{ClassInterface, argv(), with(func(start map[string]any) { start["routed"] = false }), "is no routed start"},
+			{ClassInterface, argv(), with(func(start map[string]any) { start["role"], start["role_class"] = "writer", "write" }), "of no review class"},
+			{ClassInterface, argv(), with(func(start map[string]any) { delete(start, "authors") }), "names no authors"},
+			{ClassInterface, argv(), with(func(start map[string]any) { start["panel_seat"] = map[string]any{"vendor": "mistral"} }), "names no known vendor"},
+			{ClassInterface, argv(), with(func(start map[string]any) { delete(start, "panel_seat") }), "names no known vendor"},
+			{ClassInterface, argv(), with(func(start map[string]any) {
 				start["panel_seat"] = map[string]any{"vendor": "google", "same_vendor": "no"}
 			}), "no boolean"},
-			{5, argv("--resume", "sess-1"), seatStart(), "resumes a session"},
+			{ClassInterface, argv("--resume", "sess-1"), seatStart(), "resumes a session"},
 			// Its argv, checked in the start itself: another vendor's model, a route metered here.
-			{5, []string{"start", "rev-x", "--kind", "claude", "--model", "claude-opus-5-5", "--cwd", s.cwd}, seatStart(),
+			{ClassInterface, []string{"start", "rev-x", "--kind", "claude", "--model", "claude-opus-5-5", "--cwd", s.cwd}, seatStart(),
 				"runs model 'claude-opus-5-5', of vendor anthropic: a seat runs only its vendor's routes"},
-			{5, []string{"start", "rev-x", "--kind", "pi", "--model", "openrouter/google/gemini-4-carbon", "--cwd", s.cwd}, seatStart(),
+			{ClassInterface, []string{"start", "rev-x", "--kind", "pi", "--model", "openrouter/google/gemini-4-carbon", "--cwd", s.cwd}, seatStart(),
 				"metered here: a panel seat takes only a subscription route"},
 		} {
 			out := s.seatThere(test.iface, test.argv, test.start)
@@ -336,12 +336,12 @@ func TestTheTargetChecksAForwardedSeatAgainAndRefusesItTerminally(t *testing.T) 
 			}
 		}
 		// The seat's flag never travels as a word: refused as before, nothing made.
-		if out := s.seatThere(5, argv("--panel-vendor", "google"), seatStart()); out.code == 0 ||
+		if out := s.seatThere(ClassInterface, argv("--panel-vendor", "google"), seatStart()); out.code == 0 ||
 			!strings.Contains(out.stderr, "names --panel-vendor: a forwarded seat travels in its envelope") || s.peerRecord("rev-x") != nil {
 			t.Error(out)
 		}
 		// A whole seat starts; its same_vendor is the target's own, from the authors.
-		out := s.seatThere(5, argv(), seatStart())
+		out := s.seatThere(ClassInterface, argv(), seatStart())
 		if record := s.peerRecord("rev-x"); out.code != 0 || seatJSON(record["panel_seat"]) != `{"same_vendor":false,"vendor":"google"}` ||
 			seatJSON(record["route"]) != `{"index":2,"of":2,"panel_primary":2,"skipped":[]}` {
 			t.Fatal(out, record)
@@ -376,7 +376,7 @@ func TestAPlacedPanelSeatGoesWhereAReviewGoes(t *testing.T) {
 		done := p.placedSeat("rev-a", "anthropic", "anthropic")
 		record := p.peerRecord("rev-a")
 		if done.code != 0 || strings.Join(placedLines(done), ",") != "box2" || !strings.Contains(done.stdout, sameVendorSeat645) ||
-			!strings.Contains(fileText(p.calls), "lane forwarded --interface 5") ||
+			!strings.Contains(fileText(p.calls), "lane forwarded --interface 6") ||
 			seatJSON(record["panel_seat"]) != `{"same_vendor":true,"vendor":"anthropic"}` ||
 			seatJSON(p.pointer("rev-a")["panel_seat"]) != `{"same_vendor":true,"vendor":"anthropic"}` {
 			t.Fatal(done, record)
@@ -403,9 +403,10 @@ func TestAPlacedPanelSeatGoesWhereAReviewGoes(t *testing.T) {
 	})
 }
 
-// The old peer (the lane installed from main, from its transcripts) refuses a seat sent at PanelSeatInterface before
-// it reads it: with --machine the start is refused naming the machine to sync, its pending pointer gone, nothing made
-// there; a placed seat moves on (nothing ran there) and starts here. A start without a seat still reaches it at 3.
+// The old peer (the lane installed from main, from its transcripts) refuses a seat sent at ClassInterface (a seat is a
+// role's start, #649) before it reads it: with --machine the start is refused with exit 69 naming the gap and the
+// machine to sync, its pending pointer gone, nothing made there; a placed seat moves on (nothing ran there) and starts
+// here. A start without a seat still reaches it at 3.
 func TestAnOldPeerRefusesASeatUnreadAndAPlacedSeatStartsHere(t *testing.T) {
 	osTest(t, "the forwarding and placement process fixtures of both backends")
 	eachSeatSide(t, func(t *testing.T, s *seatSide) {
@@ -413,8 +414,9 @@ func TestAnOldPeerRefusesASeatUnreadAndAPlacedSeatStartsHere(t *testing.T) {
 		old := installOldPeer(t, s.bin)
 		s.withConstants(map[string]any{"mux_lane.forwarding.REMOTE_TOOL": "old-peer"}, func() {
 			refused := s.seat("rev-g", "google", "anthropic", old)
-			if refused.code != 1 || !strings.Contains(refused.stderr, "box2 speaks forwarding interface 4, this machine "+
-				strconv.Itoa(ForwardInterface())+": sync the mux component on box2") || s.peerRecord("rev-g") != nil ||
+			if refused.code != 69 || !strings.Contains(refused.stderr, "box2 speaks forwarding interface 4, and a start with a "+
+				"role (class review) needs 6 on both machines (role classes as verbs, #649): sync the mux component on box2") ||
+				s.peerRecord("rev-g") != nil ||
 				s.pointer("rev-g") != nil || exists(s.lanes+"/rev-g/.meta/forward-pending.json") {
 				t.Error(refused)
 			}
@@ -457,20 +459,21 @@ func TestAnOldPeerRefusesASeatUnreadAndAPlacedSeatStartsHere(t *testing.T) {
 }
 
 // `lane version` says the interface and features of this machine's lane and, with --machine, of the saved machine's,
-// from a read-only status forwarded at the oldest interface and bound to its own nonce: the old peer answers 4, no
-// features; an answer bound to no request of its own, or none, is no version.
+// from a read-only status forwarded at the oldest interface and bound to its own nonce: the old peers answer 4, no
+// features, and 5, the panel seat (#649); an answer bound to no request of its own, or none, is no version.
 func TestLaneVersionSaysEachMachinesInterfaceFromItsOwnAnswer(t *testing.T) {
 	osTest(t, "the forwarding and placement process fixtures of both backends")
 	eachSeatSide(t, func(t *testing.T, s *seatSide) {
 		here := s.lane([]string{"version"})
-		if here.code != 0 || here.stdout != "mac: forwarding interface 5; features: panel_seat\n" {
+		if here.code != 0 || here.stdout != "mac: forwarding interface 6; features: panel_seat, class_verbs\n" {
 			t.Fatal(here)
 		}
 		for _, test := range []struct {
 			tool, want string
 			extra      []string
 		}{
-			{"lane", `{"machine": "box2", "interface": 5, "features": ["panel_seat"]}`, nil},
+			{"lane", `{"machine": "box2", "interface": 6, "features": ["panel_seat", "class_verbs"]}`, nil},
+			{"old-peer", `{"machine": "box2", "interface": 5, "features": ["panel_seat"]}`, []string{installOldPeerOf(t, s.bin, "oldpeer5")}},
 			{"old-peer", `{"machine": "box2", "interface": 4, "features": []}`, []string{installOldPeer(t, s.bin)}},
 		} {
 			s.withConstants(map[string]any{"mux_lane.forwarding.REMOTE_TOOL": test.tool}, func() {
@@ -493,7 +496,7 @@ func TestLaneVersionSaysEachMachinesInterfaceFromItsOwnAnswer(t *testing.T) {
 }
 
 // aliasSeatChain is openai's one review entry, on an alias this machine declares (#644).
-const aliasSeatChain = "[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"openai-codex-alt/gpt-6.2-sol\"\n"
+const aliasSeatChain = "[roles.review]\nclass = \"review\"\n\n[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"openai-codex-alt/gpt-6.2-sol\"\n"
 
 // A placed seat the target refuses terminally (its route metered there: box2 declares no such alias) is never tried
 // on another machine, though this one could take it (#650's caller table: a terminal refusal never moves a start).
@@ -535,7 +538,7 @@ func TestAPlacedSeatRefusedTerminallyThereIsNeverTriedElsewhere(t *testing.T) {
 }
 
 // anthropicPair is anthropic's two review entries: Claude, then Pi.
-const anthropicPair = "[[roles.review.routes]]\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\n\n" +
+const anthropicPair = "[roles.review]\nclass = \"review\"\n\n[[roles.review.routes]]\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\n\n" +
 	"[[roles.review.routes]]\nkind = \"pi\"\nmodel = \"google-ai-ultra/claude-opus-5-5\"\n"
 
 // A placed seat walks its vendor's routes on the machine that failed its login (#650): a failed login there moves it

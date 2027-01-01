@@ -171,7 +171,7 @@ func TestAnEndedWatchLooksOnlyAtTheLanesStillOpen(t *testing.T) {
 
 func TestARerouteThatSentNoPromptPrintsARewokenCallersSendWithNoWait(t *testing.T) {
 	eachBackendVirtual(t, func(t *testing.T, e *engine) {
-		e.routing("[roles.coordinator]\nabout = \"coordinates\"\nroutes = [\n" +
+		e.routing("[roles.coordinator]\nclass = \"coordinate\"\nabout = \"coordinates\"\nroutes = [\n" +
 			"  { kind = \"claude\", model = \"claude-a\", effort = \"high\" },\n" +
 			"  { kind = \"claude\", model = \"claude-b\", effort = \"high\" },\n]\n")
 		checks := e.logins()

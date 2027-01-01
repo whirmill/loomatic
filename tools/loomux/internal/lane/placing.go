@@ -1,6 +1,6 @@
 package lane
 
-// Placement (#407): where `lane start` runs a review, ops or writer lane, this machine or a saved one of the
+// Placement (#407): where `lane start` runs a review-, read- or write-class lane, this machine or a saved one of the
 // [placement] table, by the lanes counted here per weight, skipping a machine in distress (the brake), of another
 // architecture (--arch) or whose clone lacks the development .env files the primary checkout here has. It only chooses
 // the machine: the route, model, harness and billing are the start's, and this machine's [billing] is checked before
@@ -185,14 +185,14 @@ func stayHere(args *StartArgs, config *placement.Config) string {
 		return "placement off"
 	case args.Local:
 		return "--local"
-	case args.Class == ClassCoordinator:
-		return "role class coordinator"
+	case args.Class == ClassCoordinate:
+		return "role class " + ClassCoordinate
 	case args.Class == ClassAdvise: // the owner talks to it here (#470): placed only with --machine
 		return "role class advise"
 	case args.Class == "":
-		return "no role: review, ops and writer roles are placed"
+		return "no role: review, read and write classes are placed"
 	case args.Class != ClassReview && args.Class != ClassRead && args.Class != ClassWrite:
-		return "role class " + args.Class + ": review, ops and writer roles are placed"
+		return "role class " + args.Class + ": review, read and write classes are placed"
 	case args.WtBranch == "":
 		return "no --wt-branch"
 	case args.Resume != nil:

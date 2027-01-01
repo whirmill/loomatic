@@ -267,6 +267,9 @@ func Status(all, asJSON bool) int {
 		if mine != "" && (sub == nil || name == mine) || reader || ownerLanes[name] {
 			warnings = []string{} // a lane never re-arms, nor waits on itself: the marks are enough for it
 		}
+		if legacy := LegacyClass(record); legacy != "" { // reporting only: its class stays null (#649)
+			warnings = append(warnings, legacy)
+		}
 		heavyRows := []any{}
 		for _, slot := range busySlots(heavyReports[label]) {
 			if jsonvalue.Truthy(pane) && jsonvalue.Eq(slot.Value("pane"), pane) {

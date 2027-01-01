@@ -10,12 +10,12 @@ import (
 	"testing"
 )
 
-const reviewOnlyRoutes = "[roles.review]\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n"
+const reviewOnlyRoutes = "[roles.review]\nclass = \"review\"\nkind = \"agy\"\nmodel = \"gemini-4-neon-high\"\n"
 
 // coordinatorRoutes is test_lane_sub_coordinator_tree.py's COORDINATOR_ROUTES.
-const coordinatorRoutes = "[roles.coordinator]\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\neffort = \"high\"\n\n" +
-	"[roles.writer]\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\neffort = \"high\"\n\n" +
-	"[roles.ops]\nkind = \"codex\"\neffort = \"medium\"\n"
+const coordinatorRoutes = "[roles.coordinator]\nclass = \"coordinate\"\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\neffort = \"high\"\n\n" +
+	"[roles.writer]\nclass = \"write\"\nkind = \"claude\"\nmodel = \"claude-opus-5-5\"\neffort = \"high\"\n\n" +
+	"[roles.ops]\nclass = \"read\"\nkind = \"codex\"\neffort = \"medium\"\n"
 
 // missingCoordinatorRoute is whether the refusal names both ways: add [roles.coordinator], or pass the flags.
 func missingCoordinatorRoute(text string) bool {

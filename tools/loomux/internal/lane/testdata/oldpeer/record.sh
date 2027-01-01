@@ -1,23 +1,30 @@
 #!/bin/sh
-# Records the old-peer transcripts of #650: what the lane installed from main answers to each request of requests/,
-# run hermetically (an empty temporary home, state and configuration; no multiplexer, no SSH). Not run in CI (CI
+# Records the old-peer transcripts of #650 (and of #649, with --dir ../oldpeer5: a lane of interface 5): what the lane
+# installed from main answers to each request of requests/, run hermetically (an empty temporary home, state and configuration; no multiplexer, no SSH). Not run in CI (CI
 # checkouts hold no installed lane, and the tests are hermetic): run it by hand when main's forwarding changes,
 # commit responses/ and SOURCE, and name the main commit the lane was installed from.
 #
-# Usage: record.sh --commit SHA [LANE]   (LANE: the installed lane, default: the one on PATH)
+# Usage: record.sh --commit SHA [--dir DIR] [LANE]   (DIR: the transcripts' directory, default this script's; LANE: the
+# installed lane, default: the one on PATH)
 set -eu
 
 usage() {
-	echo "usage: $0 --commit SHA [LANE]" >&2
+	echo "usage: $0 --commit SHA [--dir DIR] [LANE]" >&2
 	exit 2
 }
 
 commit=""
+dir=""
 while [ $# -gt 0 ]; do
 	case "$1" in
 	--commit)
 		[ $# -ge 2 ] || usage
 		commit="$2"
+		shift 2
+		;;
+	--dir)
+		[ $# -ge 2 ] || usage
+		dir="$2"
 		shift 2
 		;;
 	-h | --help) usage ;;
@@ -34,7 +41,7 @@ command -v jq >/dev/null || {
 	echo "$0: jq is required" >&2
 	exit 1
 }
-here="$(cd "$(dirname "$0")" && pwd)"
+here="$(cd "${dir:-$(dirname "$0")}" && pwd)"
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 

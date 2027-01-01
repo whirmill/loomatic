@@ -13,14 +13,14 @@ import (
 )
 
 const (
-	forwardRoutes = "[roles.review]\nkind = \"pi\"\nmodel = \"openrouter/openai/model-a\"\n"
+	forwardRoutes = "[roles.review]\nclass = \"review\"\nkind = \"pi\"\nmodel = \"openrouter/openai/model-a\"\n"
 	forwardListed = "\n[billing]\nmetered = \"listed\"\n\n[[billing.listed]]\nrole = \"review\"\nprovider = \"openrouter\"\nmodel = \"openai/model-a\"\n"
 	forwardDenied = "\n[billing]\nmetered = \"listed\"\n"
 )
 
 // chainOf is the review role's route chain, one "<kind> <model>" per entry.
 func chainOf(routes ...string) string {
-	var out string
+	out := "[roles.review]\nclass = \"review\"\n\n"
 	for _, route := range routes {
 		kind, model, _ := strings.Cut(route, " ")
 		out += fmt.Sprintf("[[roles.review.routes]]\nkind = \"%s\"\nmodel = \"%s\"\n\n", kind, model)

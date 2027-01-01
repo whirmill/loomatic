@@ -498,7 +498,7 @@ func sameModel(kind, a, b string) bool {
 	return a == b
 }
 
-// explicitPlan is the coordinator-class role without [roles.<role>]: the caller's --kind, --model and --effort.
+// explicitPlan is the coordinate-class role without [roles.<role>]: the caller's --kind, --model and --effort.
 func explicitPlan(args *RoleArgs, role, path string) (*RoutePlan, error) {
 	var missing []string
 	for _, pair := range [][2]string{{"kind", args.Kind}, {"model", args.Model}, {"effort", args.Effort}} {
