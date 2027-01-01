@@ -1059,11 +1059,16 @@ One cutover (#649, owner 2027-01-01), on every machine at once in a quiet window
    `class = "write"` or `class = "read"`. The new `lane` refuses any other table, naming the file, the role and the fix
    (`lane route --json` on a copy checks it first).
 3. **Sync every machine together** (`installer/sync install --yes`): a start carrying a role needs interface 6
-   (`ClassInterface`) on both machines and is refused with exit 69 by, or from, a machine below it, while roleless
-   starts, status, read and stream keep working. `lane version --machine M` says `class_verbs` on each machine.
+   (`ClassInterface`) on both machines: an upgraded caller refuses it to a machine below 6 with exit 69, while an
+   older caller sending one to a machine on 6 gets that older lane's own interface error (exit 1, naming the machine
+   with the lower number to sync); roleless starts, status, read and stream keep working either way. `lane version
+   --machine M` says `class_verbs` on each machine.
 
-Rollback: reinstall the previous main from a Worktrunk worktree with the matching overlay and Pi cohort, the table's
-classes set back to `coordinator` with the lanes closed again. History (archives, events.jsonl) is byte for byte as
+Rollback: close the lanes again, then reinstall the previous main from a Worktrunk worktree with the matching overlay
+and Pi cohort. In the table only `[roles.coordinator]`'s `class = "coordinate"` goes back to `class = "coordinator"`
+(`write`, `read`, `review` and `advise` are spelled the same before and after); a role other than `coordinator` of
+class `coordinate`, or other than `advisor` of class `advise`, which the previous lane refuses (each of those classes
+is one role's alone there), is removed or given another class. History (archives, events.jsonl) is byte for byte as
 written, before and after.
 
 ### Choosing a write role
@@ -1715,8 +1720,10 @@ class a verb (`coordinate`, `write`, `read`, `review`, `advise`); a start withou
 command at its own floor, so status, read and stream keep working across the cutover. A role start to a machine
 below 6 is refused with exit 69 ("box2 speaks forwarding interface 5, and a start with a role (class write) needs 6
 on both machines (role classes as verbs, #649): sync the mux component on box2"; a placed start moves on, nothing
-having run there), never sent again at an older interface with an older class; a machine on 6 refuses a role start
-sent at 5 or below before it reads it, as an interface gap that names the machine to sync. A role lane's reroute asks
+having run there), never sent again at an older interface with an older class; a machine on 6 reads the envelope of a role start
+sent at 5 or below and refuses it before anything is done, as an interface gap that names the machine to sync (the
+older caller's own interface error, exit 1, not 69). A start carrying a class without a role is refused as forged at
+any interface, before anything is done. A role lane's reroute asks
 first and is refused before its close by a machine below 6 (exit 69). [Migrating to class verbs](#migrating-to-class-verbs)
 is the cutover.
 
