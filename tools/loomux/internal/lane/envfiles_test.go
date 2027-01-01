@@ -139,7 +139,7 @@ func TestEnvFilesPushWritesThereThroughTheForwardingChannelOnly(t *testing.T) {
 	if exists(filepath.Dir(clone) + "/escape.env") {
 		t.Error("written outside the clone there")
 	}
-	if !strings.Contains(fileText(f.calls), "ssh me@box: zsh -lc 'lane forwarded --interface "+strconv.Itoa(ForwardInterface())+"'") {
+	if !strings.Contains(fileText(f.calls), "ssh me@box: zsh -lc 'lane forwarded --interface "+strconv.Itoa(EnvFilesInterface)+"'") {
 		t.Fatal("not over the forwarding channel", fileText(f.calls))
 	}
 	for _, argv := range f.sshArgvs() {

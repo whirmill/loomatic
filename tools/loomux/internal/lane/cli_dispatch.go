@@ -150,6 +150,8 @@ func (p *parsed) dispatch(command string) (int, error) {
 		return LocateMain(p.locateOrigin, p.machine, p.asJSON, p.locateProbe)
 	case "clone":
 		return CloneMain(p.clone)
+	case "version":
+		return VersionMain(p.machine, p.asJSON)
 	case "env-files":
 		return EnvFilesMain(p.envMachine)
 	case "checkpoint":
@@ -284,6 +286,11 @@ func (p *parsed) startMain(args *StartArgs) (code int, failure error) {
 	defer func() {
 		// A forwarded start refused before it made anything here (no session, worktree, pane or record) says so: its
 		// caller may then start it elsewhere; an older target never says it, so its caller never does (#407).
+		// A validation refusal (#650) is terminal instead: never `created: false`, so no caller moves it.
+		if failure := asLane(failure); Forwarded != nil && ForwardResult != nil && failure != nil && failure.Terminal {
+			ForwardResult.Set("terminal", true)
+			return
+		}
 		if Forwarded != nil && ForwardResult != nil && (failure != nil || code != 0) && !StartTouched {
 			ForwardResult.Set("created", false)
 		}

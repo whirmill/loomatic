@@ -106,6 +106,7 @@ type RoleArgs struct {
 	KeptFor             []string // a reroute's recorded review_for: the --for lanes when none is given
 	PanelVendor         string   // --panel-vendor (#645), normalized by Plan
 	HasPanelVendor      bool
+	Seat                *PanelSeat // a forwarded start's seat, as the target checked it (#650); nil here: RoutePlan.Panel
 
 	// Billing is the start's one billing snapshot (#644): the table's as Plan read it, or a forwarded start's as the
 	// target read it once; CheckBilling and the walk read it, never the file again. nil: CheckBilling loads it.
@@ -658,7 +659,7 @@ func CheckBilling(args *RoleArgs, billing *Billing) (string, error) {
 	}
 	what := fmt.Sprintf("metered route pi %s/%s (provider %s is no subscription: billed per use)", pi.Provider,
 		pi.Model, pi.Provider)
-	if args.RoutePlan != nil && args.RoutePlan.Panel != nil { // a subscription entry when planned: never paid for
+	if seatOf(args) != nil { // a subscription entry when planned: never paid for
 		return "", Fail("%s is refused: a panel seat takes only a subscription route, whatever metered says", what)
 	}
 	if billing.Metered == "deny" {

@@ -33,6 +33,9 @@ type LaneError struct {
 	// NotRun: a forwarded call proved its target never ran the command (no SSH session, no `lane` there, another
 	// interface): a forwarded start then drops its pending pointer (#407).
 	NotRun bool
+	// Terminal: a forwarded start's validation refusal (#650): its trailer says `terminal: true` and never `created:
+	// false`, so no caller moves the start to another machine on it.
+	Terminal bool
 }
 
 // rexError is backend_rex.RexError(message, status, code): code defaults to agent_not_found for NOT_FOUND, else

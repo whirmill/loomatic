@@ -142,7 +142,7 @@ func probeMachine(label, origin string) (*probe, error) {
 		return nil, err
 	}
 	command := NewCommand("locate", "--json", "--probe", "--", origin)
-	command.Interface = ForwardInterface()
+	command.Interface = min(ForwardInterface(), ProbeInterface)
 	answer, err := Call(target, command, CallOptions{Timeout: PlacementProbeS()})
 	if err != nil {
 		return nil, err

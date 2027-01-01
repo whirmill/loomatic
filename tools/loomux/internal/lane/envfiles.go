@@ -61,7 +61,7 @@ func EnvFilesMain(machine string) (int, error) {
 		return 0, err
 	}
 	command := NewCommand("env-files")
-	command.Interface = ForwardInterface()
+	command.Interface = min(ForwardInterface(), EnvFilesInterface) // a caller older than it has none: refused there
 	command.Payload = request
 	answer, err := Call(target, command, CallOptions{Timeout: ShortS()})
 	if err != nil {

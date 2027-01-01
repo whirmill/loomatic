@@ -270,6 +270,7 @@ The commands around a lane on another machine (#407), the same on Rex and Herdr;
 | `lane prune` | lists the left-behind records and never removes them ([lane directories](orchestration.md#lane-directories-and-prune)) |
 | `lane locate <origin> [--machine M]` | finds a repository's clone by its normalized origin ([clones](orchestration.md#ssh-clones-and-memory)) |
 | `lane clone <origin> --machine M` | makes the clone a saved machine lacks; `lane start` never clones ([clones](orchestration.md#ssh-clones-and-memory)) |
+| `lane version [--machine M] [--json]` | the forwarding interface a machine's lane speaks and the features it gives ([forwarding interfaces](#forwarding-interfaces-and-lane-version)) |
 
 `--machine` names a saved machine of the backend that runs the command; on `fetch` and `cleanup` it only picks among
 several left-behind records. A start whose base origin lacks travels there as a `git bundle` over the same SSH channel
@@ -286,11 +287,34 @@ submission; another instance of the name by then is refused and left alone. Ordi
 on whatever the name records when they run. A close or send forwarded to another machine already carries its
 pointer's identity (`Expect`), checked there before the command runs; since #651 the target also checks it at the
 point of the close and of the submission, so a replacement made between the two is left alone. No forwarding
-interface was added for it (it stays 4): a target older than #651 checks only before the command runs, so a reroute
+interface was added for it (it stayed 4): a target older than #651 checks only before the command runs, so a reroute
 against it is bound on this side (its pointer) and there only up to that first check. A reroute of a lane there
 restarts on the pointer's exact target and reads the target's remote pause from its forwarded `status` trailer
 (`paused`: null or the marker), which a target older than #651 does not send: such a reroute is refused until that
 machine is synced. Both backends behave alike: the binding is in the lane core, not in a provider.
+
+### Forwarding interfaces and lane version
+
+Each wire-visible change has its own interface constant (`tools/loomux/internal/lane/config.go`), and every message is
+sent at the highest its content needs, never at the newest because it is the newest (#650): a start at 3, with a base
+bundle or holders of its branch at 4 (`BundleInterface`, `HoldersInterface`), placement's probe at 4
+(`ProbeInterface`), an `env-files` at 4 (`EnvFilesInterface`), a start carrying a review panel seat at 5
+(`PanelSeatInterface`), every other command at 2. `ForwardInterface()` (5) is the highest this machine implements; a
+target serves its own interface and every older one down to each content's floor, and refuses a newer one before it
+reads the envelope. `lane version` prints this machine's interface and features (`panel_seat` from 5); with
+`--machine M` it asks M over SSH with a read-only forwarded `status` at 2, so a machine one version behind answers
+too, and trusts only a trailer bound to that request's nonce that refused nothing and exited 0 (`--json`: `machine`,
+`interface`, `features`). It says nothing of the overlay or the Pi assets there.
+
+The old peer of the forwarding tests is the lane installed from main, never this version's code with another number:
+`tools/loomux/internal/lane/testdata/oldpeer/` holds the requests (`requests/`), what that lane answered
+(`responses/`) and its provenance (`SOURCE`: the main commit and the binary's SHA-256), replayed by the tests' old-peer
+fake with each request's nonce, start nonce and lane name rebound. When main's forwarding changes, regenerate them on
+a workstation whose installed lane is that main (`installer/sync install` after the merge; `shasum -a 256
+~/.local/bin/loomux` matches a `go build -trimpath -buildvcs=false ./tools/loomux/cmd/loomux` of the commit):
+`tools/loomux/internal/lane/testdata/oldpeer/record.sh --commit <main commit> [LANE]` (LANE defaults to the `lane` on
+PATH; needs `jq`), then commit `responses/` and `SOURCE`. It runs each request with `lane forwarded --interface N` in
+an empty temporary home (no multiplexer, no SSH), and is never run in CI.
 
 ### forge-task and the saved machines
 
