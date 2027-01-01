@@ -1213,6 +1213,9 @@ is reported (install log, `installer/sync doctor`).
 Entry 1 is the primary, the others declared fallbacks, in order; the table entry is the user's standing decision.
 
 ```toml
+[roles.review]
+class = "review"                 # every role declares its class (#649)
+
 [[roles.review.routes]]
 kind = "agy"
 model = "gemini-<model>"         # agy model IDs carry the effort; a review model's family tells its vendor
