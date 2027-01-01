@@ -759,11 +759,31 @@ func (f *Provider) PIDs() []int {
 	return out
 }
 
-// Cleanup kills every pane process's session.
-func (f *Provider) Cleanup() {
-	for _, pid := range f.PIDs() {
-		unix.Kill(-pid, unix.SIGKILL)
+// Cleanup kills every pane process's group and waits for its end, so that nothing writes in the state's directory once
+// it returns: the groups still running after killWait.
+func (f *Provider) Cleanup() []int { return KillGroups(f.PIDs()...) }
+
+// killWait bounds KillGroups' wait for processes that got a SIGKILL (a loaded machine ends them late).
+const killWait = 10 * time.Second
+
+// KillGroups kills these process groups and waits until none of their processes runs: the groups still running after
+// killWait. A SIGKILL is only sent when kill returns: its process may still end the system call it is in (#689).
+func KillGroups(groups ...int) []int {
+	for _, group := range groups {
+		unix.Kill(-group, unix.SIGKILL)
 	}
+	var left []int
+	WaitFor(killWait, func() bool {
+		left = nil
+		for _, group := range groups {
+			// An error is no group, or none of its processes ours to signal (macOS: only zombies left).
+			if unix.Kill(-group, 0) == nil {
+				left = append(left, group)
+			}
+		}
+		return len(left) == 0
+	})
+	return left
 }
 
 // HangUp is the user closing the pane (not through the tool).
