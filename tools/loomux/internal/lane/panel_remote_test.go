@@ -169,6 +169,9 @@ func TestAPanelSeatThereReroutesThereAsASeatOfItsVendor(t *testing.T) {
 	osTest(t, "the forwarding and placement process fixtures of both backends")
 	eachSeatSide(t, func(t *testing.T, s *seatSide) {
 		s.tables(anthropicTriple, anthropicTriple)
+		// The Rex host's harnesses stop on their quota at each prompt: a restart's resend of the brief leaves the seat
+		// settled on its failure for the next reroute, never in a turn (the Herdr fake's agents are always idle).
+		s.fixed = append(s.fixed, "FAKE_AGENT_MODE=quota", "FAKE_QUOTA_TEXT=You've hit your limit")
 		if started := s.seat("rev-a", "anthropic", "anthropic"); started.code != 0 {
 			t.Fatal(started)
 		}
