@@ -222,9 +222,14 @@ test("the lane guard hook: ask outside a lane, loomux's answer in one, fail clos
 	const box = sandbox();
 	const loomux = path.join(box.home, ".local/bin/loomux");
 	const command = gemini.managedHooks(box.env)["loomatic-lane-guard"].PreToolUse[0].hooks[0].command;
-	const run = (payload, env) => JSON.parse(execFileSync("sh", ["-c", command], {
-		input: JSON.stringify(payload), encoding: "utf8", env: { PATH: process.env.PATH, ...env },
-	}).trim());
+	// The hook may answer and exit before it reads its input (outside a lane, or a command it lets through): a write to
+	// its closed stdin is then EPIPE, which is no failure of the hook; its exit status and answer are what count.
+	const run = (payload, env) => {
+		const done = spawnSync("sh", ["-c", command], { input: JSON.stringify(payload), encoding: "utf8", env: { PATH: process.env.PATH, ...env } });
+		if (done.error && done.error.code !== "EPIPE") throw done.error;
+		assert.equal(done.status, 0, done.stderr);
+		return JSON.parse(done.stdout.trim());
+	};
 	const git = { toolName: "run_command", toolInput: { CommandLine: "git reset --hard" } };
 	assert.deepEqual(run(git, {}), { decision: "ask" });
 	assert.deepEqual(run(git, { LOOMATIC_LANE: "l", LOOMUX_BG_GUARD: "0" }), { decision: "ask" });
